@@ -158,6 +158,17 @@ void hal_hud_draw_text(int x, int y, const char *str, uint16_t fg, uint16_t bg);
 #define ADV_KEY_RIGHT        0x8D   /* Fn+/ (Cardputer Right arrow) */
 #define ADV_KEY_HOTKEY_VOLDN 0x8E   /* Fn+[ ES8311 volume down */
 #define ADV_KEY_HOTKEY_VOLUP 0x8F   /* Fn+] ES8311 volume up */
+#define ADV_KEY_HOTKEY_BRTDN 0x90   /* Fn+- PWM backlight brightness down */
+#define ADV_KEY_HOTKEY_BRTUP 0x91   /* Fn+= PWM backlight brightness up */
+
+void hal_disp_set_brightness(int pct);
+int  hal_disp_get_brightness(void);
+void hal_disp_activity_poke(void);
+
+bool hal_telnet_start(uint16_t port);
+void hal_telnet_stop(void);
+bool hal_telnet_active(void);
+void hal_telnet_status_str(char *out, size_t out_sz);
 
 int  hal_kbd_read(uint8_t *out, size_t max_len, uint32_t timeout_ms);
 void hal_kbd_inject_str(const char *str);

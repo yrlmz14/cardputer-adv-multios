@@ -655,10 +655,49 @@ typedef struct {
 static const char *dos_default_save_path(void)
 {
 #ifdef ESP_PLATFORM
-    return "/sd/dos/state.sav";
+    return "/sd/dos/state_0.sav";
 #else
-    return "/tmp/dos_state.sav";
+    return "/tmp/dos_state_0.sav";
 #endif
+}
+
+static void dos_slot_save_path(int slot, char *out, size_t out_sz)
+{
+    if (slot < 0 || slot > 9) slot = 0;
+#ifdef ESP_PLATFORM
+    snprintf(out, out_sz, "/sd/dos/state_%d.sav", slot);
+#else
+    snprintf(out, out_sz, "/tmp/dos_state_%d.sav", slot);
+#endif
+}
+
+static int dos_hud_pick_save_slot(bool is_load)
+{
+    char used[36] = "Used:";
+    int found = 0;
+    for (int s = 0; s <= 9; s++) {
+        char p[40];
+        dos_slot_save_path(s, p, sizeof(p));
+        FILE *f = fopen(p, "rb");
+        if (f) {
+            fclose(f);
+            char tag[4];
+            snprintf(tag, sizeof(tag), " %d", s);
+            if (strlen(used) + 3 < sizeof(used)) strcat(used, tag);
+            found++;
+        }
+    }
+    if (!found) snprintf(used, sizeof(used), "Used: (none yet)");
+
+    hal_hud_status(is_load ? "Load State (0-9)" : "Save State (0-9)",
+                   used,
+                   "Press 0-9 (Enter=0)",
+                   "q / Esc = Cancel");
+    uint8_t k = 0;
+    if (hal_kbd_read(&k, 1, 15000) <= 0) return -1;
+    if (k >= '0' && k <= '9') return (int)(k - '0');
+    if (k == '\n' || k == '\r') return 0;
+    return -1;
 }
 
 extern "C" bool rt_dos_save_state(const char *path)
@@ -891,15 +930,27 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
                 hal_hud_status("DOS Screenshot", ok ? "Saved BMP!" : "Capture Failed",
                                ok ? spath : "Check microSD", "Continuing...");
             } else if (ch == ADV_KEY_HOTKEY_SAVE) {
-                hal_hud_status("DOS Save State", "Saving 512K state...", dos_default_save_path(), "Please wait...");
-                bool ok = rt_dos_save_state(NULL);
-                hal_hud_status("DOS Save State", ok ? "State Saved OK!" : "Save Failed",
-                               dos_default_save_path(), "Press Fn+9 to restore");
+                int slot = dos_hud_pick_save_slot(false);
+                if (slot >= 0) {
+                    char sp[48], msg[36];
+                    dos_slot_save_path(slot, sp, sizeof(sp));
+                    snprintf(msg, sizeof(msg), "Saving Slot %d (512K)...", slot);
+                    hal_hud_status("DOS Save State", msg, sp, "Please wait...");
+                    bool ok = rt_dos_save_state(sp);
+                    snprintf(msg, sizeof(msg), ok ? "Slot %d Saved OK!" : "Slot %d Save Failed", slot);
+                    hal_hud_status("DOS Save State", msg, sp, "Fn+9 to restore");
+                }
             } else if (ch == ADV_KEY_HOTKEY_LOAD) {
-                hal_hud_status("DOS Load State", "Restoring state...", dos_default_save_path(), "Please wait...");
-                bool ok = rt_dos_load_state(NULL);
-                hal_hud_status("DOS Load State", ok ? "State Restored!" : "No Save Found",
-                               dos_default_save_path(), "Continuing...");
+                int slot = dos_hud_pick_save_slot(true);
+                if (slot >= 0) {
+                    char sp[48], msg[36];
+                    dos_slot_save_path(slot, sp, sizeof(sp));
+                    snprintf(msg, sizeof(msg), "Loading Slot %d...", slot);
+                    hal_hud_status("DOS Load State", msg, sp, "Please wait...");
+                    bool ok = rt_dos_load_state(sp);
+                    snprintf(msg, sizeof(msg), ok ? "Slot %d Restored!" : "Slot %d Empty", slot);
+                    hal_hud_status("DOS Load State", msg, sp, "Continuing...");
+                }
             } else if (ch == ADV_KEY_HOTKEY_VOLDN || ch == ADV_KEY_HOTKEY_VOLUP) {
                 int v = hal_audio_get_volume() + ((ch == ADV_KEY_HOTKEY_VOLUP) ? 10 : -10);
                 hal_audio_set_volume(v);

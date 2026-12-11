@@ -167,12 +167,14 @@ static void run_diagnostics_and_pin_cfg(void)
     snprintf(buf, sizeof(buf), "SPI3: SCK=40 MOSI=14 CS=%d DC=%d RST=%d BL=%d",
              cfg->cs_pin, cfg->dc_pin, cfg->rst_pin, cfg->bl_pin);
     hal_disp_draw_text(8, 92, buf, ADV_COL_CYAN, ADV_COL_BLACK);
-    snprintf(buf, sizeof(buf), "Free SRAM: %u B | Bat:%d%% | IMU:%s",
+    snprintf(buf, sizeof(buf), "Free SRAM: %u B | Bat:%d%% | Brt:%d%% Vol:%d%%",
              (unsigned)hal_adv_free_sram(), hal_battery_percent(),
-             hal_imu_available() ? "BMI270" : "none");
+             hal_disp_get_brightness(), hal_audio_get_volume());
     hal_disp_draw_text(8, 108, buf, ADV_COL_GREEN, ADV_COL_BLACK);
     hal_wifi_status_str(buf, sizeof(buf));
     hal_disp_draw_text(8, 124, buf, ADV_COL_WHITE, ADV_COL_BLACK);
+    hal_telnet_status_str(buf, sizeof(buf));
+    hal_disp_draw_text(8, 136, buf, ADV_COL_CYAN, ADV_COL_BLACK);
 
     jev_choice_t c_dos[1], c_lnx[1], c_auto[1];
     uint64_t t0 = hal_time_us();
@@ -182,20 +184,23 @@ static void run_diagnostics_and_pin_cfg(void)
     uint64_t dt = hal_time_us() - t0;
     snprintf(buf, sizeof(buf), "Jev v2 (%u us): %s | %s | Auto:%s",
              (unsigned)dt, c_dos[0].cmd, c_lnx[0].cmd, c_auto[0].cmd);
-    hal_disp_draw_text(8, 144, buf, ADV_COL_YELLOW, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 152, buf, ADV_COL_YELLOW, ADV_COL_BLACK);
 
-    hal_disp_draw_text(8, 174, "Enter: Back | p: NVS Pins | w: Wi-Fi NVS", ADV_COL_GRAY, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 174, "Enter:Back | p:Pins | w:WiFi | t:TelnetKBD", ADV_COL_GRAY, ADV_COL_BLACK);
 
-    printf("\n[DIAG] Free Internal SRAM: %u bytes | Bat: %d%% | IMU: %s\n",
+    printf("\n[DIAG] Free Internal SRAM: %u bytes | Bat: %d%% | Brt: %d%% | Vol: %d%% | IMU: %s\n",
            (unsigned)hal_adv_free_sram(), hal_battery_percent(),
+           hal_disp_get_brightness(), hal_audio_get_volume(),
            hal_imu_available() ? "BMI270" : "none");
     printf("[DIAG] SPI3 Pins: CS=%d DC=%d RST=%d BL=%d rot=%d inv=%d\n",
            cfg->cs_pin, cfg->dc_pin, cfg->rst_pin, cfg->bl_pin, cfg->rotation, (int)cfg->invert);
+    hal_telnet_status_str(buf, sizeof(buf));
+    printf("[DIAG] %s\n", buf);
     printf("[DIAG] Jev Self-Test (%u us): DOS('show files')=%s (%d%%), LINUX('free ram')=%s (%d%%), AUTO('open excel')=%s (%d%%)\n",
            (unsigned)dt, c_dos[0].cmd, (int)(c_dos[0].prob * 100),
            c_lnx[0].cmd, (int)(c_lnx[0].prob * 100),
            c_auto[0].cmd, (int)(c_auto[0].prob * 100));
-    printf("[DIAG] Press Enter to return, 'p' for NVS pins, or 'w' for Wi-Fi NVS: ");
+    printf("[DIAG] Press Enter to return, 'p' for NVS pins, 'w' for Wi-Fi NVS, or 't' for Telnet KBD: ");
     fflush(stdout);
 
     char cmd[64];
@@ -231,6 +236,16 @@ static void run_diagnostics_and_pin_cfg(void)
                 fflush(stdout);
             }
         }
+    } else if (cmd[0] == 't' || cmd[0] == 'T') {
+        if (hal_telnet_active()) {
+            hal_telnet_stop();
+            printf("[TELNET] Remote Keyboard Bridge STOPPED\n");
+        } else {
+            bool ok = hal_telnet_start(23);
+            hal_telnet_status_str(buf, sizeof(buf));
+            printf("[TELNET] %s -> %s\n", ok ? "STARTED" : "FAILED (set Wi-Fi creds first)", buf);
+        }
+        fflush(stdout);
     }
 }
 

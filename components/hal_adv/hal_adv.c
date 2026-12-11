@@ -48,6 +48,7 @@ static inline uint16_t bswap16(uint16_t v)
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "driver/i2c_master.h"
 #include "driver/uart.h"
@@ -557,8 +558,106 @@ static esp_err_t tca_read_reg(uint8_t reg, uint8_t *val)
     return i2c_master_transmit_receive(s_kbd_i2c, &reg, 1, val, 1, 20);
 }
 
+static int      s_brt_pct = 85;
+static bool     s_brt_pwm_ready = false;
+static bool     s_auto_dimmed = false;
+static uint64_t s_last_activity_us = 0;
+
+static void apply_backlight_pct(int pct)
+{
+    if (pct < 5) pct = 5;
+    if (pct > 100) pct = 100;
+    if (!s_brt_pwm_ready) return;
+    uint32_t duty = (uint32_t)((pct * 255) / 100);
+    if (g_disp_cfg.bl_pin >= 0) {
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+    }
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+}
+
+static void init_backlight_pwm(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("adv_disp", NVS_READONLY, &h) == ESP_OK) {
+        int32_t v = 85;
+        if (nvs_get_i32(h, "brt", &v) == ESP_OK && v >= 10 && v <= 100) {
+            s_brt_pct = (int)v;
+        }
+        nvs_close(h);
+    }
+    ledc_timer_config_t tcfg = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_8_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    if (ledc_timer_config(&tcfg) == ESP_OK) {
+        if (g_disp_cfg.bl_pin >= 0) {
+            ledc_channel_config_t ch0 = {
+                .gpio_num = g_disp_cfg.bl_pin,
+                .speed_mode = LEDC_LOW_SPEED_MODE,
+                .channel = LEDC_CHANNEL_0,
+                .timer_sel = LEDC_TIMER_0,
+                .duty = (uint32_t)((s_brt_pct * 255) / 100),
+                .hpoint = 0,
+            };
+            ledc_channel_config(&ch0);
+        }
+        ledc_channel_config_t ch1 = {
+            .gpio_num = PIN_INT_LCD_BL,
+            .speed_mode = LEDC_LOW_SPEED_MODE,
+            .channel = LEDC_CHANNEL_1,
+            .timer_sel = LEDC_TIMER_0,
+            .duty = (uint32_t)((s_brt_pct * 255) / 100),
+            .hpoint = 0,
+        };
+        ledc_channel_config(&ch1);
+        s_brt_pwm_ready = true;
+    }
+    s_last_activity_us = (uint64_t)esp_timer_get_time();
+}
+
+void hal_disp_set_brightness(int pct)
+{
+    if (pct < 10) pct = 10;
+    if (pct > 100) pct = 100;
+    s_brt_pct = pct;
+    s_auto_dimmed = false;
+    s_last_activity_us = (uint64_t)esp_timer_get_time();
+    apply_backlight_pct(s_brt_pct);
+    nvs_handle_t h;
+    if (nvs_open("adv_disp", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i32(h, "brt", (int32_t)s_brt_pct);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+int hal_disp_get_brightness(void) { return s_brt_pct; }
+
+void hal_disp_activity_poke(void)
+{
+    s_last_activity_us = (uint64_t)esp_timer_get_time();
+    if (s_auto_dimmed) {
+        s_auto_dimmed = false;
+        apply_backlight_pct(s_brt_pct);
+    }
+}
+
 static void push_input_byte(uint8_t ch)
 {
+    hal_disp_activity_poke();
+    if (ch == ADV_KEY_HOTKEY_BRTDN || ch == ADV_KEY_HOTKEY_BRTUP) {
+        int next = s_brt_pct + ((ch == ADV_KEY_HOTKEY_BRTUP) ? 15 : -15);
+        hal_disp_set_brightness(next);
+        char bb[32];
+        snprintf(bb, sizeof(bb), "Backlight: %d%%", s_brt_pct);
+        hal_hud_status("Brightness", bb, "Saved to NVS", "Fn+-: Dim | Fn+=: Bright");
+        return;
+    }
     if (ch == ADV_KEY_HOTKEY_MENU) {
         s_hotkey_menu = true;
     } else if (ch == ADV_KEY_HOTKEY_JEV) {
@@ -573,6 +672,7 @@ static void kbd_poll_task(void *arg)
 {
     (void)arg;
     bool mod_shift = false, mod_ctrl = false, mod_fn = false;
+    uint32_t dim_check_ticks = 0;
 
     for (;;) {
         /* 1. Poll TCA8418 I2C keyboard on real Cardputer ADV */
@@ -605,6 +705,8 @@ static void kbd_poll_task(void *arg)
                 if (mod_fn && ch == '9') { push_input_byte(ADV_KEY_HOTKEY_LOAD); continue; }
                 if (mod_fn && ch == '[') { push_input_byte(ADV_KEY_HOTKEY_VOLDN); continue; }
                 if (mod_fn && ch == ']') { push_input_byte(ADV_KEY_HOTKEY_VOLUP); continue; }
+                if (mod_fn && ch == '-') { push_input_byte(ADV_KEY_HOTKEY_BRTDN); continue; }
+                if (mod_fn && ch == '=') { push_input_byte(ADV_KEY_HOTKEY_BRTUP); continue; }
                 if (mod_fn && ch == ';') { push_input_byte(ADV_KEY_UP); continue; }
                 if (mod_fn && ch == '.') { push_input_byte(ADV_KEY_DOWN); continue; }
                 if (mod_fn && ch == ',') { push_input_byte(ADV_KEY_LEFT); continue; }
@@ -624,6 +726,18 @@ static void kbd_poll_task(void *arg)
             uint8_t ch = ubuf[i];
             if (ch == '\r') ch = '\n';
             push_input_byte(ch);
+        }
+
+        /* 3. Auto-dim battery saver after 60s of inactivity */
+        if (++dim_check_ticks >= 66) {
+            dim_check_ticks = 0;
+            if (s_brt_pwm_ready && !s_auto_dimmed && s_brt_pct > 15) {
+                uint64_t now_us = (uint64_t)esp_timer_get_time();
+                if (now_us - s_last_activity_us >= 60000000ULL) {
+                    s_auto_dimmed = true;
+                    apply_backlight_pct(15);
+                }
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(15));
@@ -714,6 +828,7 @@ int hal_adv_init(void)
         init_ext_ili9341();
         ESP_LOGI(TAG, "Step 4: Internal ST7789V2 HUD");
         init_hud_st7789();
+        init_backlight_pwm();
     } else {
         ESP_LOGI(TAG, "QEMU ESP32-S3 detected (zero eFuse MAC): skipping unemulated SPI/I2C DMA");
     }
@@ -811,6 +926,10 @@ size_t hal_adv_free_sram(void) { return 188 * 1024; }
 bool hal_adv_sd_mounted(void) { return false; }
 bool hal_adv_flash_disk_mounted(void) { return false; }
 bool hal_adv_is_qemu(void) { return false; }
+static int s_sim_brt = 85;
+void hal_disp_set_brightness(int pct) { if (pct < 10) pct = 10; if (pct > 100) pct = 100; s_sim_brt = pct; }
+int  hal_disp_get_brightness(void) { return s_sim_brt; }
+void hal_disp_activity_poke(void) {}
 
 void hal_disp_blit_scanline(uint16_t y, const uint16_t *rgb565_320)
 {

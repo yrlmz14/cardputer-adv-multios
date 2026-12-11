@@ -113,10 +113,10 @@ def run_qemu_tests():
         wait_for(b"Select [1=DOS", timeout=15.0)
         print("\n[TEST 2/10] Diagnostics, Jev v2 Self-Test & NVS Pin Persistence OK!")
 
-        # 3. Wi-Fi Credentials NVS Persistence (for COM1 Hayes Modem)
+        # 3. Wi-Fi Credentials NVS Persistence (for COM1 Hayes Modem & Telnet KBD)
         log_buf.clear()
         send("6\n")
-        wait_for(b"or 'w' for Wi-Fi NVS", timeout=10.0)
+        wait_for(b"'w' for Wi-Fi NVS", timeout=10.0)
         send("w\n")
         wait_for(b"[WIFI-CFG]", timeout=10.0)
         send("CardputerNet Secret123\n")

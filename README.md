@@ -22,10 +22,10 @@ Unified **ESP-IDF v5.3.2** multi-OS firmware for the **M5Stack Cardputer ADV** (
 
 ---
 
-## Features (`v1.2.0`)
+## Features (`v1.2.1`)
 1. **DOS / Windows 1.01 & 2.03 (`ADV86`)**:
    - Full 8086 Fake86 core with **512 KB guest RAM** backed by a **microSD swap file (`/sd/.dos_swap.bin`) — zero internal ESP32-S3 Flash wear** (automatically falls back to 128 KB pure-SRAM when no SD card is inserted), with low-memory pages `0..3` pinned in SRAM.
-   - **Instant Save & Load States (`Fn+5` / `Fn+9`)**: Dumps & restores full 512 KB guest RAM + 8086 CPU + 16 KB CGA VRAM + PIT/PIC to `/sd/dos/state.sav` — resume straight into Windows 1.01/2.03 desktop in ~1 second!
+   - **10-Slot Instant Save & Load States (`Fn+5` / `Fn+9`, Slots `0–9`)**: Pick any slot on the 1.14" HUD to dump/restore full 512 KB guest RAM + 8086 CPU + 16 KB CGA VRAM + PIT/PIC to `/sd/dos/state_N.sav` — keep separate 1-second resume states for Windows 1.01, Windows 2.03 + Excel, and DOS games!
    - 3-level horizontally antialiased 640×200 → 320×200 CGA Mode 6 (crisp Windows 1.01 & 2.03 text) and 1:1 320×200 / 80×25 text.
    - **Keyboard Mouse (`Fn+M`) + Visible Cursor Overlay**, **BMI270 IMU tilt-mouse**, **ES8311 + I2S0 PC speaker with live Volume (`Fn+[` / `Fn+]`, NVS-saved, click-free ramp)**, **Turbo/1x toggle (`Fn+T`)**, **Live Hot-Swap Floppy (`Fn+D`)**, and **Wi-Fi COM1 Hayes Modem (`0x3F8`, `ATDT host:port`)** for Windows 1.01 `TERMINAL.EXE`.
 2. **Linux i386 HLE v2 (`cardputer-i386-hle`)**:
@@ -37,22 +37,25 @@ Unified **ESP-IDF v5.3.2** multi-OS firmware for the **M5Stack Cardputer ADV** (
    - Trained INT8 single-pass MLP (`37 KB` in Flash `.rodata`, **0 B static SRAM**, `< 0.5 ms` on ESP32-S3, **89.0% held-out Top-3**) with **Auto-Domain**, Windows 1/2 app intents (`EXCEL`, `PAINT`, `CALC`, `NOTEPAD`, `TERMINAL`), and flag-aware commands.
    - **Teachable Custom Macros (`[m] Teach` / `/sd/jev_custom.txt`)**: Map any personal phrase (`my game=DIGGER`) at 100% priority over the neural model.
    - Accessible from the Launcher **and mid-session via `Fn+J`** on the built-in 1.14" HUD without disturbing the 2.4" main screen.
-5. **Universal Zero-FB Screenshot Capture (`Fn+S`)**:
+5. **Universal Zero-FB Screenshot Capture (`Fn+S`) + PWM Brightness (`Fn+-` / `Fn+=`) & Auto-Dim**:
    - Streams 320×240 24-bit `.bmp` screenshots directly to `/sd/screenshots/shot_NNN.bmp` with 0 B static framebuffer SRAM.
-6. **Interactive SD Card File Browser + `prep_sd_card.py`**:
+   - Smooth 5 kHz LEDC PWM dimming on both screens (NVS-saved) + automatic 60-second idle dim to 15% for battery life.
+6. **Wi-Fi Remote Keyboard Bridge (Telnet Port 23) + Interactive SD Browser + `prep_sd_card.py`**:
+   - Enable `'t'` in `[6] Diagnostics` to type into the Launcher, DOS/Windows, Linux, or Win32 from a full-size laptop/phone keyboard (`telnet <cardputer-ip> 23`).
    - Browse `/sd/dos/*.img`, `/sd/linux/*.elf`, and `/sd/win32/*.exe` straight from the Launcher. Run `python3 tools/prep_sd_card.py` to build a ready-to-copy microSD tree (including fixed Windows 2.03 `cardputer86.img`).
 7. **Dual-Screen HAL + Battery % + NVS Pin & Wi-Fi Configurator**:
    - Primary Waveshare 2.4" ILI9341 (`320×240`) sharing `SPI3` safely with microSD (`CS=12`), plus built-in 1.14" ST7789V2 (`240×135`) on `SPI2` as live HUD (`kIPS | Hit% | Vol% | Bat%`).
-   - Edit and save `CS/DC/RST/BL/rotation/invert` (`p`) or Wi-Fi SSID/password (`w`) right from `[6] Diagnostics & NVS`, or via `/sd/display.cfg` and `/sd/wifi.cfg`.
+   - Edit and save `CS/DC/RST/BL/rotation/invert` (`p`), Wi-Fi SSID/password (`w`), or Telnet Remote Keyboard (`t`) right from `[6] Diagnostics & NVS`, or via `/sd/display.cfg` and `/sd/wifi.cfg`.
 8. **GitHub Actions CI/CD + Verified 10/10 on Real QEMU ESP32-S3**:
    - `.github/workflows/build.yml` builds on `espressif/idf:v5.3.2`, runs all 10 QEMU ESP32-S3 tests, and auto-publishes release binaries on `v*` tags.
-   - All 10 stages pass on `qemu-system-xtensa -M esp32s3` (`8 MB` Flash, `512 KB` SRAM, `0` PSRAM) with **100.5 KB** free internal SRAM remaining (even with full Wi-Fi + LwIP linked).
+   - All 10 stages pass on `qemu-system-xtensa -M esp32s3` (`8 MB` Flash, `512 KB` SRAM, `0` PSRAM) with **100+ KB** free internal SRAM remaining (even with full Wi-Fi + LwIP linked).
 
 ## Hotkeys
 | Shortcut | Action |
 | :--- | :--- |
 | `Fn+J` | Open Jev System-1 v2 Assistant on the 1.14" HUD & inject command |
-| `Fn+5` / `Fn+9` | Instant Save / Load DOS & Windows 1.01/2.03 state (`/sd/dos/state.sav`) |
+| `Fn+5` / `Fn+9` | Multi-Slot (`0–9`) Instant Save / Load DOS & Windows 1.01/2.03 state |
+| `Fn+-` / `Fn+=` | Decrease / Increase PWM Backlight Brightness (NVS-saved + 60s auto-dim) |
 | `Fn+[` / `Fn+]` | Decrease / Increase ES8311 Speaker Volume (0–100%, saved to NVS) |
 | `Fn+M` | Toggle Keyboard Mouse Mode in DOS/Windows (arrows/WASD + Enter/Backspace) |
 | `Fn+T` | Toggle DOS Turbo / 1x speed |

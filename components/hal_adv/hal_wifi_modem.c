@@ -446,3 +446,127 @@ int hal_wifi_http_get(const char *host, const char *path, char *out, size_t out_
     return snprintf(out, out_sz, "httpget(sim): GET http://%s%s [offline sim]\n", host, p);
 #endif
 }
+
+/* ============================================================================
+ * Wi-Fi Remote Keyboard Bridge (Telnet Server over LwIP, Port 23, Lazy-Init)
+ * ============================================================================ */
+static volatile bool s_telnet_run = false;
+static uint16_t      s_telnet_port = 23;
+static char          s_telnet_ip[24] = "0.0.0.0";
+
+#ifdef ESP_PLATFORM
+static TaskHandle_t  s_telnet_task = NULL;
+static int           s_telnet_listen_fd = -1;
+
+static void telnet_kbd_task(void *arg)
+{
+    (void)arg;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(s_telnet_port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) { s_telnet_run = false; s_telnet_task = NULL; vTaskDelete(NULL); return; }
+    int opt = 1;
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    if (bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 1) != 0) {
+        close(lfd);
+        s_telnet_run = false;
+        s_telnet_task = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 250000 };
+    setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    s_telnet_listen_fd = lfd;
+
+    while (s_telnet_run) {
+        int cfd = accept(lfd, NULL, NULL);
+        if (cfd < 0) continue;
+        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        const char *hello = "Cardputer ADV Remote Keyboard Bridge ready. Type to send keys!\r\n";
+        send(cfd, hello, strlen(hello), 0);
+
+        int iac_skip = 0;
+        uint8_t rx[32];
+        while (s_telnet_run) {
+            int n = recv(cfd, rx, sizeof(rx), 0);
+            if (n == 0) break;
+            if (n < 0) continue;
+            char out[33];
+            int olen = 0;
+            for (int i = 0; i < n; i++) {
+                uint8_t b = rx[i];
+                if (iac_skip > 0) { iac_skip--; continue; }
+                if (b == 0xFF) { iac_skip = 2; continue; } /* Telnet IAC command */
+                if (b == '\r') b = '\n';
+                else if (b == '\n' && i > 0 && rx[i - 1] == '\r') continue;
+                if (b == 0x7F) b = '\b';
+                out[olen++] = (char)b;
+            }
+            if (olen > 0) {
+                out[olen] = '\0';
+                hal_kbd_inject_str(out);
+            }
+        }
+        close(cfd);
+    }
+
+    close(lfd);
+    s_telnet_listen_fd = -1;
+    s_telnet_task = NULL;
+    vTaskDelete(NULL);
+}
+
+bool hal_telnet_start(uint16_t port)
+{
+    if (s_telnet_run) return true;
+    if (!ensure_wifi_connected()) return false;
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif) {
+        esp_netif_ip_info_t ip;
+        if (esp_netif_get_ip_info(netif, &ip) == ESP_OK) {
+            snprintf(s_telnet_ip, sizeof(s_telnet_ip), IPSTR, IP2STR(&ip.ip));
+        }
+    }
+    s_telnet_port = port ? port : 23;
+    s_telnet_run = true;
+    if (xTaskCreate(telnet_kbd_task, "telnet_kbd", 3072, NULL, 3, &s_telnet_task) != pdPASS) {
+        s_telnet_run = false;
+        return false;
+    }
+    return true;
+}
+
+void hal_telnet_stop(void)
+{
+    s_telnet_run = false;
+    for (int i = 0; i < 20 && s_telnet_task != NULL; i++) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+#else
+bool hal_telnet_start(uint16_t port)
+{
+    s_telnet_port = port ? port : 23;
+    snprintf(s_telnet_ip, sizeof(s_telnet_ip), "127.0.0.1");
+    s_telnet_run = true;
+    return true;
+}
+void hal_telnet_stop(void) { s_telnet_run = false; }
+#endif
+
+bool hal_telnet_active(void) { return s_telnet_run; }
+
+void hal_telnet_status_str(char *out, size_t out_sz)
+{
+    if (!out || !out_sz) return;
+    if (s_telnet_run) {
+        snprintf(out, out_sz, "Telnet KBD: ON (%s:%u)", s_telnet_ip, (unsigned)s_telnet_port);
+    } else {
+        snprintf(out, out_sz, "Telnet KBD: OFF (Diag 't' to start)");
+    }
+}
+
