@@ -342,17 +342,23 @@ void tft_blit_scaled(bool emulated_graphics_mode)
             }
         }
     } else if (vidmode == 6) {
-        /* 640x200 1bpp CGA -> downsampled 2:1 to 320x200 (Windows 1.01 / 2.03 mode!) */
+        /* 640x200 1bpp CGA -> 3-level antialiased 320x200 (Windows 1.01 / 2.03!) */
+        static const uint16_t aa_lut[4] = {
+            ADV_RGB565(0, 0, 0),       /* 00: black */
+            ADV_RGB565(120, 120, 120), /* 01: half-lit (preserves 1px stems) */
+            ADV_RGB565(120, 120, 120), /* 10: half-lit (preserves 1px stems) */
+            ADV_RGB565(255, 255, 255), /* 11: white */
+        };
         for (int y = 0; y < 200; y++) {
             int bank = (y & 1) ? 0x2000 : 0;
             int row_off = bank + (y >> 1) * 80;
             for (int bx = 0; bx < 80; bx++) {
                 uint8_t b = gb_video_cga[(row_off + bx) & 0x3FFF];
                 int px = bx * 4;
-                line[px + 0] = (b & 0xC0) ? ADV_COL_WHITE : ADV_COL_BLACK;
-                line[px + 1] = (b & 0x30) ? ADV_COL_WHITE : ADV_COL_BLACK;
-                line[px + 2] = (b & 0x0C) ? ADV_COL_WHITE : ADV_COL_BLACK;
-                line[px + 3] = (b & 0x03) ? ADV_COL_WHITE : ADV_COL_BLACK;
+                line[px + 0] = aa_lut[(b >> 6) & 3];
+                line[px + 1] = aa_lut[(b >> 4) & 3];
+                line[px + 2] = aa_lut[(b >> 2) & 3];
+                line[px + 3] = aa_lut[b & 3];
             }
             hal_disp_blit_scanline((uint16_t)(20 + y), line);
         }
@@ -401,17 +407,21 @@ static bool open_dos_image(const char *path)
     gb_disk_image.storage = CARDPUTER_STORAGE_SD;
     gb_disk_image.drive = 0;
     gb_disk_image.size = (uint32_t)sz;
+    int slot = 0;
     if (sz <= 368640) {
         gb_disk_image.cylinders = 40; gb_disk_image.heads = 2; gb_disk_image.sectors = 9;
+    } else if (sz <= 737280) {
+        gb_disk_image.cylinders = 80; gb_disk_image.heads = 2; gb_disk_image.sectors = 9;
     } else if (sz <= 1474560) {
         gb_disk_image.cylinders = 80; gb_disk_image.heads = 2; gb_disk_image.sectors = 18;
     } else {
         gb_disk_image.drive = 0x80;
         gb_disk_image.heads = 16; gb_disk_image.sectors = 63;
         gb_disk_image.cylinders = (uint16_t)(sz / (512 * 16 * 63));
+        slot = 2;
     }
     strncpy(gb_disk_image.path, path, sizeof(gb_disk_image.path) - 1);
-    gb_disk_drives[0] = gb_disk_image;
+    gb_disk_drives[slot] = gb_disk_image;
     return true;
 }
 
@@ -453,7 +463,7 @@ bool cardputer_storage_write_sector(unsigned long lba, const unsigned char *buff
 }
 
 /* ============================================================================
- * RTC, Speaker, and Modem Adapters
+ * RTC, Speaker, and COM1 8250 UART Adapter
  * ============================================================================ */
 static uint8_t s_rtc_reg = 0;
 static CardputerRtcTime s_rtc_base = { 2026, 12, 10, 12, 0, 0 };
@@ -486,11 +496,48 @@ uint8_t cardputer_rtc_read_selected(void) {
     }
 }
 
-void cardputer_modem_init(void) {}
+/* Minimal 8250 COM1 UART state so DOS MOUSE.COM probing works cleanly */
+static uint8_t  s_com1_ier = 0, s_com1_lcr = 0, s_com1_mcr = 0, s_com1_scr = 0;
+static uint16_t s_com1_div = 12;
+
+void cardputer_modem_init(void) {
+    s_com1_ier = s_com1_lcr = s_com1_mcr = s_com1_scr = 0;
+    s_com1_div = 12;
+}
 void cardputer_modem_poll(void) {}
 bool cardputer_modem_port(uint16_t port) { return (port >= 0x3F8 && port <= 0x3FF); }
-void cardputer_modem_write(uint16_t port, uint8_t value) { (void)port; (void)value; }
-uint8_t cardputer_modem_read(uint16_t port) { return (port == 0x3FD) ? 0x60 : 0x00; }
+void cardputer_modem_write(uint16_t port, uint8_t value) {
+    uint8_t reg = (uint8_t)(port - 0x3F8);
+    if ((s_com1_lcr & 0x80) && reg <= 1) {
+        if (reg == 0) s_com1_div = (uint16_t)((s_com1_div & 0xFF00) | value);
+        else          s_com1_div = (uint16_t)((s_com1_div & 0x00FF) | ((uint16_t)value << 8));
+        return;
+    }
+    switch (reg) {
+        case 1: s_com1_ier = value; break;
+        case 3: s_com1_lcr = value; break;
+        case 4: s_com1_mcr = value; break;
+        case 7: s_com1_scr = value; break;
+        default: break;
+    }
+}
+uint8_t cardputer_modem_read(uint16_t port) {
+    uint8_t reg = (uint8_t)(port - 0x3F8);
+    if ((s_com1_lcr & 0x80) && reg <= 1) {
+        return (reg == 0) ? (uint8_t)(s_com1_div & 0xFF) : (uint8_t)(s_com1_div >> 8);
+    }
+    switch (reg) {
+        case 0: return 0x00;
+        case 1: return s_com1_ier;
+        case 2: return 0x01; /* No interrupt pending */
+        case 3: return s_com1_lcr;
+        case 4: return s_com1_mcr;
+        case 5: return 0x60; /* THRE | TEMT */
+        case 6: return 0x30; /* CTS | DSR */
+        case 7: return s_com1_scr;
+        default: return 0xFF;
+    }
+}
 
 extern "C" {
 void cardputer_speaker_init(void) {}
@@ -538,7 +585,14 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     memset(gb_video_cga, 0, sizeof(gb_video_cga));
     memset((void *)keymap, 1, sizeof(keymap));
     memset((void *)oldKeymap, 1, sizeof(oldKeymap));
+    memset(gb_key_cur, 1, sizeof(gb_key_cur));
+    memset(gb_key_before, 1, sizeof(gb_key_before));
+    memset(gb_portramTiny, 0, sizeof(gb_portramTiny));
+    memset(gb_portTiny_write_callback, 0, sizeof(gb_portTiny_write_callback));
+    memset(gb_portTiny_read_callback, 0, sizeof(gb_portTiny_read_callback));
     totalexec = 0;
+    vidmode = 3;
+    scrmodechange = 0;
 
     if (!guest_memory_init()) {
         return -1;
@@ -560,7 +614,7 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     }
 
     bool has_disk = open_dos_image(chosen_img);
-    bootdrive = has_disk ? gb_disk_image.drive : 0;
+    bootdrive = has_disk ? gb_disk_image.drive : 255;
 
     cardputer_display_init();
     hal_hud_status("DOS / ADV86 8086",
@@ -568,13 +622,23 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
                    guest_memory_512k_enabled() ? "RAM: 512 KB (Flash Swap)" : "RAM: 128 KB (SRAM)",
                    "CGA 320x200 1:1");
 
+    /* Match ADV86 CardPuter86.ino exact boot sequence */
+    guest_memory_clear();
+    SetRAMTruco();
+    bootstrapPoll();
+    FuerzoParityRAM();
+    hdcount = cardputer_storage_hard_drive_count();
+    write86(0x475, hdcount);
+
+    running = 1;
+    reset86();
+
     init8253();
     init8259();
     init8237();
+    cardputer_modem_init();
     initVideoPorts();
     inittiming();
-    reset86();
-    running = 1;
 
     uint32_t steps = 0;
     uint32_t last_render_ms = millis();
@@ -586,8 +650,11 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
             hal_kbd_clear_hotkeys();
             break;
         }
-        exec86(2000);
+        exec86(5000);
         timing();
+        if (scrmodechange) {
+            doscrmodechange();
+        }
         steps++;
 
         /* Poll non-blocking keyboard input & Fn+J Jev HUD assistant */
