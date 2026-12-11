@@ -20,6 +20,10 @@ Unified **ESP-IDF v5.3.2** multi-OS firmware for the **M5Stack Cardputer ADV** (
 | :---: | :---: |
 | ![Linux i386 HLE Shell](docs/screenshots/linux_hle.png) | ![Jev System-1 Command AI](docs/screenshots/jev_ai.png) |
 
+| Bell Labs UNIX V6 (`PDP-11/40` RK05) | Classic Macintosh 128K (`68000` 512×342) |
+| :---: | :---: |
+| ![Bell Labs UNIX V6](docs/screenshots/unix_v6.png) | ![Classic Macintosh 128K](docs/screenshots/mac_128k.png) |
+
 ---
 
 ## Features (`v1.3.0`)
