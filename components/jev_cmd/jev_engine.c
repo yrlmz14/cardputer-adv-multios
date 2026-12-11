@@ -120,9 +120,12 @@ int jev_decide(jev_domain_t domain, const char *query,
     } else if (domain == JEV_DOMAIN_OS_ROUTE) {
         ds = JEV_NUM_DOS + JEV_NUM_LNX;
         dl = JEV_NUM_OS;
+    } else if (domain == JEV_DOMAIN_AUTO) {
+        ds = 0;
+        dl = JEV_NUM_DOS + JEV_NUM_LNX;
     }
 
-    float logits[JEV_NUM_DOS]; /* max domain size = 24 */
+    float logits[JEV_NUM_OUT];
     float max_l = -1e30f;
     for (int k = 0; k < dl; k++) {
         int o = ds + k;
@@ -137,7 +140,7 @@ int jev_decide(jev_domain_t domain, const char *query,
         if (acc > max_l) max_l = acc;
     }
 
-    float probs[JEV_NUM_DOS];
+    float probs[JEV_NUM_OUT];
     float sum_e = 0.0f;
     for (int k = 0; k < dl; k++) {
         probs[k] = expf(logits[k] - max_l);
@@ -148,7 +151,7 @@ int jev_decide(jev_domain_t domain, const char *query,
 
     /* 4. Select top_k choices */
     int want = (top_k < dl) ? top_k : dl;
-    uint8_t used[JEV_NUM_DOS];
+    uint8_t used[JEV_NUM_OUT];
     memset(used, 0, sizeof(used));
     for (int t = 0; t < want; t++) {
         int best = -1;

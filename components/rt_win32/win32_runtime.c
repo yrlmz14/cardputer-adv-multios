@@ -31,29 +31,33 @@ extern const uint8_t _binary_test_win7_exe_start[];
 extern const uint8_t _binary_test_win7_exe_end[];
 extern const uint8_t _binary_win32_gui_demo_exe_start[];
 extern const uint8_t _binary_win32_gui_demo_exe_end[];
+extern const uint8_t _binary_win32_calc_exe_start[];
+extern const uint8_t _binary_win32_calc_exe_end[];
 #endif
 
 int rt_win32_run(const char *exe_path, int embedded_id)
 {
+    bool is_gui = (embedded_id == 2 || embedded_id == 3);
     hal_term_set_colors(ADV_COL_CYAN, ADV_COL_BLACK);
-    if (embedded_id != 2) hal_term_clear();
+    if (!is_gui) hal_term_clear();
 
     const char *label = exe_path ? exe_path :
-                        (embedded_id == 2 ? "win32_gui_demo.exe (Flash)" :
+                        (embedded_id == 3 ? "win32_calc.exe (Flash)" :
+                         embedded_id == 2 ? "win32_gui_demo.exe (Flash)" :
                          embedded_id == 1 ? "test_win7.exe (Flash)" : "test_apiset.exe (Flash)");
     hal_hud_status("Win32 HLE (PE32)",
                    label,
                    "160 KB Segmented Arena",
-                   embedded_id == 2 ? "GDI/User32 320x240 GUI" : "Windows 10 ApiSet HLE");
+                   is_gui ? "GDI/User32 320x240 GUI" : "Windows 10 ApiSet HLE");
 
-    if (embedded_id != 2) {
+    if (!is_gui) {
         char hdr[96];
         snprintf(hdr, sizeof(hdr), "Win32 HLE (ESP32-S3 0-PSRAM) | %s\n", label);
         hal_term_write(hdr, strlen(hdr));
     }
 
-    if (mem_init(ADV_SHARED_ARENA_SIZE) != 0) {
-        hal_term_write("Win32 HLE: mem_init failed!\n", 28);
+    if (win32_mem_init(ADV_SHARED_ARENA_SIZE) != 0) {
+        hal_term_write("Win32 HLE: win32_mem_init failed!\n", 34);
         return -1;
     }
 
@@ -62,8 +66,8 @@ int rt_win32_run(const char *exe_path, int embedded_id)
     register_win7_10_syscalls();
     register_ucrt_apis();
     register_msvcrt_apis();
-    register_user32_apis();
     register_gdi_adv_apis();
+    register_user32_apis();
 
     char *argv_buf[1] = { (char *)label };
     msvcrt_init_cmdline(1, argv_buf);
@@ -87,15 +91,18 @@ int rt_win32_run(const char *exe_path, int embedded_id)
         rc = pe_load(exe_path, &pe);
     } else {
 #ifdef ESP_PLATFORM
-        const uint8_t *start = (embedded_id == 2) ? _binary_win32_gui_demo_exe_start :
+        const uint8_t *start = (embedded_id == 3) ? _binary_win32_calc_exe_start :
+                               (embedded_id == 2) ? _binary_win32_gui_demo_exe_start :
                                (embedded_id == 1) ? _binary_test_win7_exe_start : _binary_test_apiset_exe_start;
-        const uint8_t *end   = (embedded_id == 2) ? _binary_win32_gui_demo_exe_end :
+        const uint8_t *end   = (embedded_id == 3) ? _binary_win32_calc_exe_end :
+                               (embedded_id == 2) ? _binary_win32_gui_demo_exe_end :
                                (embedded_id == 1) ? _binary_test_win7_exe_end   : _binary_test_apiset_exe_end;
         ESP_LOGI(TAG, "Loading embedded PE32 (%u bytes, free SRAM: %u B)",
                  (unsigned)(end - start), (unsigned)hal_adv_free_sram());
         rc = pe_load_buffer(start, (size_t)(end - start), &pe);
 #else
-        const char *path = (embedded_id == 2) ? "components/rt_win32/win32_gui_demo.exe" :
+        const char *path = (embedded_id == 3) ? "components/rt_win32/win32_calc.exe" :
+                           (embedded_id == 2) ? "components/rt_win32/win32_gui_demo.exe" :
                            (embedded_id == 1) ? "components/rt_win32/test_win7.exe"
                                               : "components/rt_win32/test_apiset.exe";
         rc = pe_load(path, &pe);
@@ -127,7 +134,7 @@ int rt_win32_run(const char *exe_path, int embedded_id)
              (unsigned long long)cpu.instruction_count,
              (unsigned)(g_mem.current_committed / 1024),
              (unsigned)(g_mem.max_commit_limit / 1024));
-    if (embedded_id == 2) {
+    if (is_gui) {
         printf("%s", done);
         fflush(stdout);
     } else {

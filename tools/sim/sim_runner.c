@@ -74,10 +74,10 @@ int main(void)
     render_jev_screen("show files", JEV_DOMAIN_DOS, "DOS");
     hal_sim_save_png("tools/sim/screen_2_jev.ppm", "tools/sim/hud_2_jev.ppm");
 
-    /* 3. Linux i386 HLE running real mini_sh.elf */
-    hal_kbd_inject_str("echo Hello from Cardputer ADV 320x240!\nmem\nuptime\nexit\n");
+    /* 3. Linux i386 HLE v2 running real mini_sh.elf */
+    hal_kbd_inject_str("uname\necho Hello from Cardputer ADV 320x240!\nmem\nuptime\nexit\n");
     int lnx_rc = rt_linux_run(NULL);
-    printf("[SIM] Linux HLE rc=%d\n", lnx_rc);
+    printf("[SIM] Linux HLE v2 rc=%d\n", lnx_rc);
     hal_sim_save_png("tools/sim/screen_3_linux.ppm", NULL);
 
     /* 4. Win32 HLE running real test_apiset.exe on 0-PSRAM segmented MMU */
@@ -90,10 +90,16 @@ int main(void)
     printf("[SIM] Win32 HLE (win32_gui_demo.exe) rc=%d\n", gui_rc);
     hal_sim_save_png("tools/sim/screen_6_win32_gui.ppm", NULL);
 
-    /* 6. DOS ADV86 running real 8086 core */
+    /* 6. Win32 HLE running real interactive Win32 Calculator (24*3=72) */
+    hal_kbd_inject_str("24*3=q");
+    int calc_rc = rt_win32_run(NULL, 3);
+    printf("[SIM] Win32 HLE (win32_calc.exe) rc=%d\n", calc_rc);
+    hal_sim_save_png("tools/sim/screen_7_win32_calc.ppm", NULL);
+
+    /* 7. DOS ADV86 running real 8086 core */
     int64_t dos_insns = rt_dos_run(NULL, 40);
     printf("[SIM] DOS ADV86 insns=%lld\n", (long long)dos_insns);
     hal_sim_save_png("tools/sim/screen_5_dos.ppm", NULL);
 
-    return (lnx_rc == 0 && win_rc == 200 && gui_rc == 0 && dos_insns > 0) ? 0 : 1;
+    return (lnx_rc == 0 && win_rc == 200 && gui_rc == 0 && calc_rc == 72 && dos_insns > 0) ? 0 : 1;
 }

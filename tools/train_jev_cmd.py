@@ -115,12 +115,36 @@ DOS_CMDS = [
     ("EXIT",   "Exit shell / return", [
         "exit", "quit", "leave dos", "close shell", "back to menu", "shutdown"
     ]),
+    ("EXCEL",  "Launch Microsoft Excel 2.0", [
+        "excel", "open excel", "spreadsheet", "sheets", "run excel", "start excel",
+        "budget table", "win 2.03 excel", "launch spreadsheet"
+    ]),
+    ("PAINT",  "Launch Windows 1.01 Paint", [
+        "paint", "open paint", "draw", "drawing app", "sketch", "mspaint",
+        "start paint", "paint picture", "canvas"
+    ]),
+    ("CALC",   "Launch Windows Calculator", [
+        "calc", "calculator", "open calculator", "do math", "calculate", "arithmetic",
+        "start calc", "run calculator"
+    ]),
+    ("NOTEPAD","Launch Windows Notepad", [
+        "notepad", "open notepad", "notes", "take notes", "write note", "start notepad",
+        "memo pad", "text notes"
+    ]),
+    ("TERMINAL","Launch Windows Terminal / BBS", [
+        "terminal", "modem", "bbs", "telnet", "dial", "atdt", "serial comm",
+        "open terminal", "connect wifi modem"
+    ]),
+    ("DIR /W", "Wide paginated directory list", [
+        "dir /w", "dir /p", "wide dir", "compact file list", "paged files",
+        "list files wide", "short directory"
+    ]),
 ]
 
 LINUX_CMDS = [
     ("ls",     "List directory contents", [
         "ls", "list files", "show files", "what files are here", "list directory",
-        "dir", "show folder", "ls -la", "files in sd", "see all files"
+        "dir", "show folder", "files in sd", "see all files"
     ]),
     ("cd",     "Change working directory", [
         "cd", "change directory", "go to folder", "enter folder", "open dir",
@@ -191,6 +215,12 @@ LINUX_CMDS = [
     ("chmod",  "Change file permissions", [
         "chmod", "permissions", "make executable", "change mode", "chmod +x"
     ]),
+    ("hexdump","Inspect file bytes in hex", [
+        "hexdump", "hex dump", "inspect binary", "view hex", "show raw bytes", "xxd"
+    ]),
+    ("ls -la", "Detailed list with hidden files", [
+        "ls -la", "ls -l", "long listing", "hidden files", "detailed files", "all files detail"
+    ]),
     ("help",   "Show shell help", [
         "help", "commands", "list commands", "usage", "manual", "what commands"
     ]),
@@ -211,14 +241,11 @@ OS_ROUTES = [
     ]),
     ("win32", "Launch Lightweight Win32 HLE", [
         "win32", "exe", "pe32", "windows app", "win7", "win10", "run exe",
-        "windows program", "kernel32", "apiset", "win32 console", "gdi app"
+        "windows program", "kernel32", "apiset", "win32 console", "gdi app", "calc"
     ]),
 ]
 
-assert len(DOS_CMDS) == 24
-assert len(LINUX_CMDS) == 24
-assert len(OS_ROUTES) == 3
-NUM_OUT = 24 + 24 + 3  # 51
+NUM_OUT = len(DOS_CMDS) + len(LINUX_CMDS) + len(OS_ROUTES)
 
 
 def fnv1a_32(data: bytes) -> int:
@@ -307,8 +334,8 @@ def build_dataset(seed=42):
                 eval_data.append((extract_features(p), y, offset, dom_len, p))
 
     add_domain(DOS_CMDS, 0)
-    add_domain(LINUX_CMDS, 24)
-    add_domain(OS_ROUTES, 48)
+    add_domain(LINUX_CMDS, len(DOS_CMDS))
+    add_domain(OS_ROUTES, len(DOS_CMDS) + len(LINUX_CMDS))
     return train_data, eval_data
 
 
@@ -399,7 +426,7 @@ def quantize_matrix(M):
 def eval_quantized(Q1, s1, b1, Q2, s2, b2, eval_data):
     top1 = 0
     top3 = 0
-    by_dom = {0: [0, 0, 0], 24: [0, 0, 0], 48: [0, 0, 0]}
+    by_dom = {0: [0, 0, 0], len(DOS_CMDS): [0, 0, 0], len(DOS_CMDS)+len(LINUX_CMDS): [0, 0, 0]}
     for x, y, ds, dl, _phrase in eval_data:
         # Quantize input features to Q7 (0..127)
         xq = [min(127, int(round(v * 127.0))) for v in x]
@@ -434,7 +461,7 @@ def eval_quantized(Q1, s1, b1, Q2, s2, b2, eval_data):
 
     n = len(eval_data)
     print(f"[jev_eval] Held-out INT8 accuracy: Top-1 = {top1}/{n} ({100.0*top1/n:.1f}%), Top-3 = {top3}/{n} ({100.0*top3/n:.1f}%)")
-    names = {0: "DOS", 24: "Linux", 48: "OS-Route"}
+    names = {0: "DOS", len(DOS_CMDS): "Linux", len(DOS_CMDS)+len(LINUX_CMDS): "OS-Route"}
     for ds, (t1, t3, cnt) in by_dom.items():
         print(f"  - {names[ds]:8s}: Top-1 = {t1}/{cnt} ({100.0*t1/cnt:.1f}%), Top-3 = {t3}/{cnt} ({100.0*t3/cnt:.1f}%)")
     return top1 / n, top3 / n

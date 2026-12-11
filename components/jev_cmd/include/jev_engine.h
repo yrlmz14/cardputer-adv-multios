@@ -13,6 +13,7 @@ typedef enum {
     JEV_DOMAIN_DOS = 0,
     JEV_DOMAIN_LINUX = 1,
     JEV_DOMAIN_OS_ROUTE = 2,
+    JEV_DOMAIN_AUTO = 3,
 } jev_domain_t;
 
 typedef struct {

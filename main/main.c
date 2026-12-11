@@ -26,10 +26,10 @@ static void draw_launcher_menu(void)
     hal_disp_fill_rect(8, 30, 304, 146, ADV_COL_NAVY);
     hal_disp_draw_text(14, 38,  "[1] DOS / Win 1.01 & 2.03  (ADV86 + SD .img)",  ADV_COL_YELLOW, ADV_COL_NAVY);
     hal_disp_draw_text(14, 56,  "[2] Linux i386 HLE Shell   (mini_sh + SD .elf)", ADV_COL_GREEN,  ADV_COL_NAVY);
-    hal_disp_draw_text(14, 74,  "[3] Win32 HLE: 320x240 GUI (win32_gui_demo)",   ADV_COL_CYAN,   ADV_COL_NAVY);
+    hal_disp_draw_text(14, 74,  "[3] Win32 GUI: Demo (3) / Calc (3c)",            ADV_COL_CYAN,   ADV_COL_NAVY);
     hal_disp_draw_text(14, 92,  "[4] Win32 HLE: ApiSet/Win7 (or /sd/win32/.exe)", ADV_COL_CYAN,   ADV_COL_NAVY);
-    hal_disp_draw_text(14, 110, "[5] Jev System-1 Command AI (DOS/Linux/OS)",     ADV_COL_WHITE,  ADV_COL_NAVY);
-    hal_disp_draw_text(14, 128, "[6] Display / NVS Pin Setup & Diagnostics",      ADV_COL_GRAY,   ADV_COL_NAVY);
+    hal_disp_draw_text(14, 110, "[5] Jev System-1 v2 AI (Auto/DOS/Linux/Win)",    ADV_COL_WHITE,  ADV_COL_NAVY);
+    hal_disp_draw_text(14, 128, "[6] Display / Wi-Fi / NVS Setup & Diagnostics",  ADV_COL_GRAY,   ADV_COL_NAVY);
     hal_disp_draw_text(14, 146, "[7] Reboot to M5Launcher",                       ADV_COL_RED,    ADV_COL_NAVY);
 
     const adv_display_cfg_t *cfg = hal_adv_display_cfg();
@@ -55,19 +55,19 @@ static void draw_launcher_menu(void)
     hal_disp_draw_text(8, 200, info, ADV_COL_GRAY, ADV_COL_BLACK);
 
     hal_disp_fill_rect(0, 220, ADV_LCD_W, 20, ADV_COL_DKGRAY);
-    hal_disp_draw_text(8, 226, "1-7 + Enter | Fn+J: Jev HUD | Fn+Esc: Menu", ADV_COL_YELLOW, ADV_COL_DKGRAY);
+    hal_disp_draw_text(8, 226, "1-7 + Enter | Fn+J: Jev | Fn+S: BMP | Esc:Menu", ADV_COL_YELLOW, ADV_COL_DKGRAY);
 
     hal_hud_status("Boot Launcher",
-                   "1:DOS  2:Linux  3/4:Win32",
-                   "5:Jev Command Chooser",
-                   "6:Pin/Diag  7:M5Launcher");
+                   "1:DOS 2:Linux 3:GUI 3c:Calc",
+                   "4:Win32 5:Jev-v2 6:Diag/WiFi",
+                   "7:M5Launcher | Fn+S:BMP");
 
     printf("\n=== Cardputer ADV Multi-OS Launcher ===\n");
     printf("Free Internal SRAM: %u bytes | Jev Flash: %u bytes | SD: %s | IMU: %s\n",
            (unsigned)hal_adv_free_sram(), (unsigned)jev_model_flash_bytes(),
            hal_adv_sd_mounted() ? "mounted" : "none",
            hal_imu_available() ? "BMI270" : "none");
-    printf("Select [1=DOS, 1t=DOS-SelfTest, 2=Linux, 3=Win32-GUI, 4=Win32-Tests, 5=Jev, 6=Diag/Pins, 7=Reboot]: ");
+    printf("Select [1=DOS, 1t=DOS-SelfTest, 2=Linux, 3=Win32-GUI, 3c=Win32-Calc, 4=Win32-Tests, 5=Jev, 6=Diag/Pins/WiFi, 7=Reboot]: ");
     fflush(stdout);
 }
 
@@ -75,21 +75,22 @@ static void run_jev_interactive(void)
 {
     hal_disp_clear(ADV_COL_BLACK);
     hal_disp_fill_rect(0, 0, ADV_LCD_W, 22, ADV_COL_NAVY);
-    hal_disp_draw_text(8, 7, "Jev System-1 Command Chooser (INT8 Single-Pass)", ADV_COL_YELLOW, ADV_COL_NAVY);
+    hal_disp_draw_text(8, 7, "Jev System-1 v2 Command Chooser (INT8 Auto)", ADV_COL_YELLOW, ADV_COL_NAVY);
 
-    hal_disp_draw_text(8, 32, "Domain: [d] DOS  [l] Linux  [o] Auto-OS", ADV_COL_CYAN, ADV_COL_BLACK);
-    printf("\n[JEV] Choose domain (d=DOS, l=Linux, o=OS-Route): ");
+    hal_disp_draw_text(8, 32, "Domain: [a] Auto [d] DOS/Win [l] Linux [o] OS", ADV_COL_CYAN, ADV_COL_BLACK);
+    printf("\n[JEV] Choose domain (a=Auto, d=DOS/Win, l=Linux, o=OS-Route): ");
     fflush(stdout);
 
     char dom_line[16];
     hal_kbd_readline(dom_line, sizeof(dom_line), false);
-    jev_domain_t dom = JEV_DOMAIN_DOS;
-    const char *dom_name = "DOS";
-    if (dom_line[0] == 'l' || dom_line[0] == 'L') { dom = JEV_DOMAIN_LINUX; dom_name = "Linux"; }
+    jev_domain_t dom = JEV_DOMAIN_AUTO;
+    const char *dom_name = "Auto";
+    if (dom_line[0] == 'd' || dom_line[0] == 'D') { dom = JEV_DOMAIN_DOS; dom_name = "DOS"; }
+    else if (dom_line[0] == 'l' || dom_line[0] == 'L') { dom = JEV_DOMAIN_LINUX; dom_name = "Linux"; }
     else if (dom_line[0] == 'o' || dom_line[0] == 'O') { dom = JEV_DOMAIN_OS_ROUTE; dom_name = "OS-Route"; }
 
     char prompt[64];
-    snprintf(prompt, sizeof(prompt), "Describe %s intent (e.g. 'show files'):", dom_name);
+    snprintf(prompt, sizeof(prompt), "Describe %s intent (e.g. 'open excel'):", dom_name);
     hal_disp_draw_text(8, 52, prompt, ADV_COL_WHITE, ADV_COL_BLACK);
     printf("[JEV:%s] Query: ", dom_name);
     fflush(stdout);
@@ -144,7 +145,7 @@ static void run_diagnostics_and_pin_cfg(void)
 
     const adv_display_cfg_t *cfg = hal_adv_display_cfg();
     char buf[72];
-    hal_disp_draw_text(8, 60, "=== Cardputer ADV Mod Diagnostics & NVS Pins ===", ADV_COL_YELLOW, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 60, "=== Cardputer ADV Mod Diagnostics & NVS ===", ADV_COL_YELLOW, ADV_COL_BLACK);
     snprintf(buf, sizeof(buf), "Display: Waveshare 2.4\" ILI9341 %dx%d rot=%d", ADV_LCD_W, ADV_LCD_H, cfg->rotation);
     hal_disp_draw_text(8, 76, buf, ADV_COL_WHITE, ADV_COL_BLACK);
     snprintf(buf, sizeof(buf), "SPI3: SCK=40 MOSI=14 CS=%d DC=%d RST=%d BL=%d",
@@ -154,29 +155,31 @@ static void run_diagnostics_and_pin_cfg(void)
              (unsigned)hal_adv_free_sram(), hal_battery_percent(),
              hal_imu_available() ? "BMI270" : "none");
     hal_disp_draw_text(8, 108, buf, ADV_COL_GREEN, ADV_COL_BLACK);
-    snprintf(buf, sizeof(buf), "Jev Model: %u B Flash (.rodata, 0 SRAM)", (unsigned)jev_model_flash_bytes());
+    hal_wifi_status_str(buf, sizeof(buf));
     hal_disp_draw_text(8, 124, buf, ADV_COL_WHITE, ADV_COL_BLACK);
 
-    jev_choice_t c_dos[1], c_lnx[1];
+    jev_choice_t c_dos[1], c_lnx[1], c_auto[1];
     uint64_t t0 = hal_time_us();
     jev_decide(JEV_DOMAIN_DOS, "show files", c_dos, 1);
     jev_decide(JEV_DOMAIN_LINUX, "free ram", c_lnx, 1);
+    jev_decide(JEV_DOMAIN_AUTO, "open excel", c_auto, 1);
     uint64_t dt = hal_time_us() - t0;
-    snprintf(buf, sizeof(buf), "Jev Self-Test (%u us): DOS=%s LNX=%s",
-             (unsigned)dt, c_dos[0].cmd, c_lnx[0].cmd);
+    snprintf(buf, sizeof(buf), "Jev v2 (%u us): %s | %s | Auto:%s",
+             (unsigned)dt, c_dos[0].cmd, c_lnx[0].cmd, c_auto[0].cmd);
     hal_disp_draw_text(8, 144, buf, ADV_COL_YELLOW, ADV_COL_BLACK);
 
-    hal_disp_draw_text(8, 174, "Enter: Back | p: Edit NVS Pins (cs dc rst bl rot inv)", ADV_COL_GRAY, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 174, "Enter: Back | p: NVS Pins | w: Wi-Fi NVS", ADV_COL_GRAY, ADV_COL_BLACK);
 
     printf("\n[DIAG] Free Internal SRAM: %u bytes | Bat: %d%% | IMU: %s\n",
            (unsigned)hal_adv_free_sram(), hal_battery_percent(),
            hal_imu_available() ? "BMI270" : "none");
     printf("[DIAG] SPI3 Pins: CS=%d DC=%d RST=%d BL=%d rot=%d inv=%d\n",
            cfg->cs_pin, cfg->dc_pin, cfg->rst_pin, cfg->bl_pin, cfg->rotation, (int)cfg->invert);
-    printf("[DIAG] Jev Self-Test (%u us): DOS('show files')=%s (%d%%), LINUX('free ram')=%s (%d%%)\n",
+    printf("[DIAG] Jev Self-Test (%u us): DOS('show files')=%s (%d%%), LINUX('free ram')=%s (%d%%), AUTO('open excel')=%s (%d%%)\n",
            (unsigned)dt, c_dos[0].cmd, (int)(c_dos[0].prob * 100),
-           c_lnx[0].cmd, (int)(c_lnx[0].prob * 100));
-    printf("[DIAG] Press Enter to return, or 'p' to edit & save NVS display pins: ");
+           c_lnx[0].cmd, (int)(c_lnx[0].prob * 100),
+           c_auto[0].cmd, (int)(c_auto[0].prob * 100));
+    printf("[DIAG] Press Enter to return, 'p' for NVS pins, or 'w' for Wi-Fi NVS: ");
     fflush(stdout);
 
     char cmd[64];
@@ -197,6 +200,18 @@ static void run_diagnostics_and_pin_cfg(void)
                 printf("[NVS-CFG] Saved to NVS: %s (CS=%d DC=%d RST=%d BL=%d rot=%d inv=%d)\n",
                        ok ? "OK" : "FAIL", next.cs_pin, next.dc_pin, next.rst_pin,
                        next.bl_pin, next.rotation, (int)next.invert);
+                fflush(stdout);
+            }
+        }
+    } else if (cmd[0] == 'w' || cmd[0] == 'W') {
+        printf("[WIFI-CFG] Enter 'ssid pass': ");
+        fflush(stdout);
+        hal_disp_draw_text(8, 194, "Type: ssid pass + Enter", ADV_COL_CYAN, ADV_COL_BLACK);
+        if (hal_kbd_readline(cmd, sizeof(cmd), false) > 0) {
+            char ss[33] = "", pw[65] = "";
+            if (sscanf(cmd, "%32s %64s", ss, pw) >= 1) {
+                bool ok = hal_wifi_save_creds_nvs(ss, pw);
+                printf("[WIFI-CFG] Saved to NVS: %s (SSID=%s)\n", ok ? "OK" : "FAIL", ss);
                 fflush(stdout);
             }
         }
@@ -245,9 +260,10 @@ int multios_main_loop(void)
                    rc, (unsigned)hal_adv_free_sram());
             fflush(stdout);
         } else if (choice[0] == '3') {
-            int rc = rt_win32_run(NULL, 2);
-            printf("[WIN32:GUI] Returned code=%d | Free SRAM: %u bytes\n",
-                   rc, (unsigned)hal_adv_free_sram());
+            int emb = (choice[1] == 'c' || choice[1] == 'C') ? 3 : 2;
+            int rc = rt_win32_run(NULL, emb);
+            printf("[WIN32:%s] Returned code=%d | Free SRAM: %u bytes\n",
+                   (emb == 3) ? "CALC" : "GUI", rc, (unsigned)hal_adv_free_sram());
             fflush(stdout);
         } else if (choice[0] == '4') {
             if (choice[1] == 'a' || choice[1] == 'A') {

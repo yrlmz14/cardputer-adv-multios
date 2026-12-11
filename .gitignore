@@ -7,3 +7,4 @@ tools/sim/sim_runner
 tools/sim/*.ppm
 *.o
 __pycache__/
+sd_card_ready/

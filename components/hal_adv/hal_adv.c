@@ -597,6 +597,14 @@ static void kbd_poll_task(void *arg)
 
                 if (mod_fn && ch == 'j') { push_input_byte(ADV_KEY_HOTKEY_JEV); continue; }
                 if (mod_fn && ch == '`') { push_input_byte(ADV_KEY_HOTKEY_MENU); continue; }
+                if (mod_fn && ch == 'm') { push_input_byte(ADV_KEY_HOTKEY_MOUSE); continue; }
+                if (mod_fn && ch == 't') { push_input_byte(ADV_KEY_HOTKEY_TURBO); continue; }
+                if (mod_fn && ch == 'd') { push_input_byte(ADV_KEY_HOTKEY_DISK); continue; }
+                if (mod_fn && ch == 's') { push_input_byte(ADV_KEY_HOTKEY_SHOT); continue; }
+                if (mod_fn && ch == ';') { push_input_byte(ADV_KEY_UP); continue; }
+                if (mod_fn && ch == '.') { push_input_byte(ADV_KEY_DOWN); continue; }
+                if (mod_fn && ch == ',') { push_input_byte(ADV_KEY_LEFT); continue; }
+                if (mod_fn && ch == '/') { push_input_byte(ADV_KEY_RIGHT); continue; }
                 if (mod_ctrl && ch >= 'a' && ch <= 'z') {
                     ch = (uint8_t)(ch - 'a' + 1);
                 }
@@ -798,6 +806,7 @@ void hal_adv_deinit(void) {}
 size_t hal_adv_free_sram(void) { return 188 * 1024; }
 bool hal_adv_sd_mounted(void) { return false; }
 bool hal_adv_flash_disk_mounted(void) { return false; }
+bool hal_adv_is_qemu(void) { return false; }
 
 void hal_disp_blit_scanline(uint16_t y, const uint16_t *rgb565_320)
 {
@@ -1019,6 +1028,27 @@ void hal_term_flush(void)
         }
     }
     s_dirty_rows = 0;
+}
+
+void hal_term_render_scanline(uint16_t y, uint16_t *rgb565_320)
+{
+    if (!rgb565_320 || y >= ADV_LCD_H) return;
+    for (int x = 0; x < ADV_LCD_W; x++) rgb565_320[x] = s_term_bg;
+    int r = y / 8;
+    int py = y % 8;
+    if (r >= ADV_TERM_ROWS) return;
+    uint8_t bit = (uint8_t)(1u << py);
+    for (int c = 0; c < ADV_TERM_COLS; c++) {
+        uint8_t ch = (uint8_t)s_term_chars[r][c];
+        const uint8_t *glyph = (ch >= 0x20 && ch <= 0x7E) ? font6x8_data[ch - 0x20] : font6x8_data[0];
+        bool is_cur = (r == s_cursor_y && c == s_cursor_x);
+        uint16_t fg = is_cur ? s_term_bg : s_term_fg;
+        uint16_t bg = is_cur ? s_term_fg : s_term_bg;
+        int bx = 1 + c * 6;
+        for (int px = 0; px < 6; px++) {
+            rgb565_320[bx + px] = (glyph[px] & bit) ? fg : bg;
+        }
+    }
 }
 
 void hal_term_clear(void)

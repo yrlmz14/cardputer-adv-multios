@@ -10,7 +10,7 @@ static DWORD align_up(DWORD val, DWORD align)
     return (val + align - 1u) & ~(align - 1u);
 }
 
-int mem_init(size_t max_commit_bytes)
+int win32_mem_init(size_t max_commit_bytes)
 {
     memset(&g_mem, 0, sizeof(g_mem));
     g_mem.arena = g_shared_arena;

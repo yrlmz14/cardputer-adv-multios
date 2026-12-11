@@ -3,9 +3,16 @@
 #include "jev_engine.h"
 #include <string.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <errno.h>
+
+static void term_bmp_row_cb(uint16_t y, uint16_t *rgb565_320, void *ctx)
+{
+    (void)ctx;
+    hal_term_render_scanline(y, rgb565_320);
+}
 
 /* Linux i386 errno values */
 #define LINUX_EPERM     1
@@ -350,6 +357,13 @@ void linux_syscall_dispatch(cpu_state_t *cpu)
                         ret = 1;
                     }
                     hal_hud_status("Linux i386 HLE", "mini_sh.elf", "Arena: 160 KB SRAM + XIP", "Type 'exit' or Fn+Esc");
+                } else if (n > 0 && dst[0] == ADV_KEY_HOTKEY_SHOT) {
+                    char spath[80];
+                    bool ok = hal_screenshot_auto_sd(term_bmp_row_cb, NULL, spath, sizeof(spath));
+                    hal_hud_status("Linux Screenshot", ok ? "Saved BMP!" : "Capture Failed",
+                                   ok ? spath : "Check microSD", "Fn+J:Jev | Fn+Esc:Menu");
+                    dst[0] = '\n';
+                    ret = 1;
                 } else if (n > 0 && dst[0] == ADV_KEY_HOTKEY_MENU) {
                     ret = 0; /* Clean EOF back to Multi-OS Menu */
                 } else {
@@ -640,6 +654,35 @@ void linux_syscall_dispatch(cpu_state_t *cpu)
                 guest_write32(mem, cpu->ecx, 0, &ok);
                 guest_write32(mem, cpu->ecx + 4, 0, &ok);
             }
+            ret = 0;
+            break;
+        }
+
+        case 10: { /* SYS_unlink */
+            char gpath[128], hpath[256];
+            if (!read_guest_cstr(mem, cpu->ebx, gpath, sizeof(gpath))) { ret = -LINUX_EFAULT; break; }
+            resolve_path(ctx, gpath, hpath, sizeof(hpath));
+            ret = (unlink(hpath) == 0) ? 0 : -LINUX_ENOENT;
+            break;
+        }
+
+        case 39: { /* SYS_mkdir */
+            char gpath[128], hpath[256];
+            if (!read_guest_cstr(mem, cpu->ebx, gpath, sizeof(gpath))) { ret = -LINUX_EFAULT; break; }
+            resolve_path(ctx, gpath, hpath, sizeof(hpath));
+            ret = (mkdir(hpath, 0775) == 0) ? 0 : -LINUX_EIO;
+            break;
+        }
+
+        case 122: { /* SYS_uname (old_utsname: 5 * 65 bytes) */
+            uint8_t *dst = (uint8_t *)guest_vaddr_to_host(mem, cpu->ebx, 325, true);
+            if (!dst) { ret = -LINUX_EFAULT; break; }
+            memset(dst, 0, 325);
+            snprintf((char *)(dst +   0), 65, "Linux");
+            snprintf((char *)(dst +  65), 65, "cardputer-adv");
+            snprintf((char *)(dst + 130), 65, "5.15.0-hle");
+            snprintf((char *)(dst + 195), 65, "#1 ESP32-S3 0-PSRAM");
+            snprintf((char *)(dst + 260), 65, "i386");
             ret = 0;
             break;
         }

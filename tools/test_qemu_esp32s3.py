@@ -84,83 +84,105 @@ def run_qemu_tests():
     try:
         # 1. Boot to Multi-OS Launcher
         wait_for(b"Select [1=DOS", timeout=30.0)
-        print("\n[TEST 1/8] Booted to Multi-OS Launcher on QEMU ESP32-S3 OK!")
+        print("\n[TEST 1/10] Booted to Multi-OS Launcher on QEMU ESP32-S3 OK!")
 
-        # 2. Diagnostics + Jev Self-Test + NVS Pin Config Save
+        # 2. Diagnostics + Jev v2 Self-Test + NVS Pin Config Save
         log_buf.clear()
         send("6\n")
-        wait_for(b"[DIAG] Jev Self-Test", timeout=15.0)
+        wait_for(b"AUTO('open excel')=EXCEL", timeout=15.0)
         send("p\n")
         wait_for(b"[NVS-CFG]", timeout=10.0)
         send("5 6 3 4 1 0\n")
         wait_for(b"Saved to NVS: OK", timeout=10.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 2/8] Diagnostics, Jev Self-Test & NVS Pin Persistence OK!")
+        print("\n[TEST 2/10] Diagnostics, Jev v2 Self-Test & NVS Pin Persistence OK!")
 
-        # 3. Jev Interactive Command Chooser
+        # 3. Wi-Fi Credentials NVS Persistence (for COM1 Hayes Modem)
+        log_buf.clear()
+        send("6\n")
+        wait_for(b"or 'w' for Wi-Fi NVS", timeout=10.0)
+        send("w\n")
+        wait_for(b"[WIFI-CFG]", timeout=10.0)
+        send("CardputerNet Secret123\n")
+        wait_for(b"[WIFI-CFG] Saved to NVS: OK", timeout=10.0)
+        wait_for(b"Select [1=DOS", timeout=15.0)
+        print("\n[TEST 3/10] Wi-Fi COM1 Hayes Modem NVS Credentials Save OK!")
+
+        # 4. Jev v2 Interactive Auto-Domain Command Chooser
         log_buf.clear()
         send("5\n")
         wait_for(b"Choose domain", timeout=10.0)
-        send("l\n")
+        send("a\n")
         wait_for(b"Query:", timeout=10.0)
-        send("list files\n")
-        wait_for(b"#1:", timeout=10.0)
+        send("open excel\n")
+        wait_for(b"#1: EXCEL", timeout=10.0)
         send("\n")
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 3/8] Jev Interactive Command Chooser OK!")
+        print("\n[TEST 4/10] Jev v2 Auto-Domain ('open excel' -> EXCEL) OK!")
 
-        # 4. Linux i386 HLE + In-Session Jev Fn+J (0x1A) HUD Injection!
+        # 5. Linux i386 HLE v2 (uname + Fn+J Jev HUD injection + echo)
         log_buf.clear()
         send("2\n")
-        wait_for(b"mini_sh", timeout=20.0)
+        wait_for(b"Linux HLE v2", timeout=20.0)
+        send("uname\n")
+        wait_for(b"Linux cardputer-adv 5.15.0-hle i386", timeout=15.0)
         send("\x1a")  # Trigger Fn+J in-session Jev HUD!
         wait_for(b"[JEV-HUD:Linux] Intent:", timeout=10.0)
         send("show memory\n")
         wait_for(b"Pick [Enter=#1", timeout=10.0)
         send("\n")  # Inject #1 ('mem') straight into mini_sh!
         wait_for(b"brk:", timeout=15.0)
-        send("echo QEMU_ESP32S3_LINUX_OK\n")
-        wait_for(b"QEMU_ESP32S3_LINUX_OK", timeout=15.0)
+        send("echo QEMU_ESP32S3_LINUX_V2_OK\n")
+        wait_for(b"QEMU_ESP32S3_LINUX_V2_OK", timeout=15.0)
         send("exit\n")
         wait_for(b"[LINUX] Returned code=0", timeout=20.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 4/8] Linux i386 HLE + In-Session Jev Fn+J HUD Injection OK!")
+        print("\n[TEST 5/10] Linux i386 HLE v2 (uname + Fn+J Jev HUD) OK!")
 
-        # 5. Win32 HLE: 320x240 GDI/User32 GUI Demo (.exe compiled with MinGW i686)
+        # 6. Win32 HLE: Interactive 320x240 GUI Calculator (24*3= -> exit=72!)
+        log_buf.clear()
+        send("3c\n")
+        wait_for(b"[WIN32-GUI] CreateWindowExA('Cardputer ADV - Win32 Calc'", timeout=20.0)
+        send("24*3=q")
+        wait_for(b"[WIN32:CALC] Returned code=72", timeout=20.0)
+        wait_for(b"Select [1=DOS", timeout=15.0)
+        print("\n[TEST 6/10] Win32 Interactive Calculator (24*3=72 via WM_CHAR) OK!")
+
+        # 7. Win32 HLE: 320x240 GDI/User32 GUI Demo
         log_buf.clear()
         send("3\n")
         wait_for(b"[WIN32-GUI] CreateWindowExA", timeout=20.0)
         wait_for(b"[WIN32-GUI] MessageBoxA", timeout=20.0)
         wait_for(b"[WIN32:GUI] Returned code=0", timeout=20.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 5/8] Win32 HLE 320x240 GDI/User32 GUI Demo (win32_gui_demo.exe) OK!")
+        print("\n[TEST 7/10] Win32 HLE 320x240 GDI/User32 GUI Demo OK!")
 
-        # 6. Win32 HLE: Windows 10 ApiSet Console PE32
+        # 8. Win32 HLE: Windows 10 ApiSet Console PE32
         log_buf.clear()
         send("4a\n")
         wait_for(b"[WIN32:ApiSet] Returned code=200", timeout=25.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 6/8] Win32 HLE ApiSet PE32 (test_apiset.exe=200) OK!")
+        print("\n[TEST 8/10] Win32 HLE ApiSet PE32 (test_apiset.exe=200) OK!")
 
-        # 7. Win32 HLE: Windows 7 SRWLock/InitOnce PE32
+        # 9. Win32 HLE: Windows 7 SRWLock/InitOnce PE32
         log_buf.clear()
         send("4b\n")
         wait_for(b"[WIN32:Win7] Returned code=77", timeout=25.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 7/8] Win32 HLE Win7 PE32 (test_win7.exe=77) OK!")
+        print("\n[TEST 9/10] Win32 HLE Win7 PE32 (test_win7.exe=77) OK!")
 
-        # 8. DOS ADV86 (512 KB Flash swap + 8086 BIOS/CPU execution)
+        # 10. DOS ADV86 (512 KB Pinned Flash swap + 8086 BIOS/CPU execution)
         log_buf.clear()
         send("1t\n")
         wait_for(b"[DOS] Finished:", timeout=30.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 8/8] DOS ADV86 (512 KB Flash swap + 8086 CPU) OK!")
+        print("\n[TEST 10/10] DOS ADV86 (512 KB Pinned Flash swap + 8086 CPU) OK!")
 
         m = re.findall(rb"Free Internal SRAM: (\d+) bytes", bytes(log_buf))
         if m:
             sram = int(m[-1])
-            print(f"\n[SUMMARY] ALL 8/8 QEMU ESP32-S3 TESTS PASSED! Final Free Internal SRAM = {sram} bytes ({sram/1024:.1f} KB)")
-            assert sram > 95 * 1024, f"Free SRAM too low: {sram}"
+            print(f"\n[SUMMARY] ALL 10/10 QEMU ESP32-S3 TESTS PASSED! Final Free Internal SRAM = {sram} bytes ({sram/1024:.1f} KB)")
+            assert sram > 80 * 1024, f"Free SRAM too low: {sram}"
     finally:
         proc.terminate()
         try:

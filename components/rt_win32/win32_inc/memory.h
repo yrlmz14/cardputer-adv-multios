@@ -58,7 +58,7 @@ typedef struct {
 
 extern MemoryManager g_mem;
 
-int  mem_init(size_t max_commit_bytes);
+int  win32_mem_init(size_t max_commit_bytes);
 void mem_cleanup(void);
 
 void  *mem_to_host(DWORD vaddr);

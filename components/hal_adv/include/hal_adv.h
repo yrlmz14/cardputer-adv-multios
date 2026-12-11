@@ -54,8 +54,8 @@ extern "C" {
 /* ============================================================================
  * Shared Exclusive-Ownership Static SRAM Arena (fits 512 KB SRAM, 0 PSRAM)
  * ============================================================================ */
-#define ADV_SHARED_ARENA_SIZE   (160 * 1024)
-#define ADV_SHARED_SCRATCH_SIZE (32 * 1024)
+#define ADV_SHARED_ARENA_SIZE   (144 * 1024)
+#define ADV_SHARED_SCRATCH_SIZE (4 * 1024)
 
 extern uint8_t g_shared_arena[ADV_SHARED_ARENA_SIZE];
 extern uint8_t g_shared_scratch[ADV_SHARED_SCRATCH_SIZE];
@@ -116,6 +116,23 @@ void hal_term_putc(char c);
 void hal_term_write(const char *buf, size_t len);
 void hal_term_flush(void);
 void hal_term_set_colors(uint16_t fg, uint16_t bg);
+void hal_term_render_scanline(uint16_t y, uint16_t *rgb565_320);
+
+/* Universal Zero-FB BMP Screenshot Capture (Fn+S -> /sd/screenshots/shot_NNN.bmp) */
+typedef void (*hal_scanline_cb_t)(uint16_t y, uint16_t *rgb565_320, void *ctx);
+bool hal_screenshot_capture_bmp(const char *path, hal_scanline_cb_t row_cb, void *ctx);
+bool hal_screenshot_auto_sd(hal_scanline_cb_t row_cb, void *ctx, char *out_path, size_t out_sz);
+
+/* Wi-Fi COM1 Hayes Modem (0x3F8..0x3FF, ATDT host:port, NVS + /sd/wifi.cfg) */
+void hal_wifi_modem_init(void);
+void hal_wifi_modem_deinit(void);
+void hal_wifi_modem_poll(void);
+bool hal_wifi_modem_port(uint16_t port);
+void hal_wifi_modem_write(uint16_t port, uint8_t value);
+uint8_t hal_wifi_modem_read(uint16_t port);
+bool hal_wifi_save_creds_nvs(const char *ssid, const char *pass);
+bool hal_wifi_is_connected(void);
+void hal_wifi_status_str(char *buf, size_t buf_sz);
 
 /* Secondary 240x135 Built-in ST7789V2 HUD */
 void hal_hud_status(const char *os_name, const char *line1, const char *line2, const char *line3);
@@ -124,8 +141,16 @@ void hal_hud_fill_rect(int x, int y, int w, int h, uint16_t rgb565);
 void hal_hud_draw_text(int x, int y, const char *str, uint16_t fg, uint16_t bg);
 
 /* Keyboard & Serial Input */
-#define ADV_KEY_HOTKEY_JEV  0x1A   /* Ctrl+Z / Fn+J triggers Jev Command Chooser */
-#define ADV_KEY_HOTKEY_MENU 0x1D   /* Ctrl+] / Fn+Esc returns to Multi-OS Menu */
+#define ADV_KEY_HOTKEY_JEV   0x1A   /* Ctrl+Z / Fn+J triggers Jev Command Chooser */
+#define ADV_KEY_HOTKEY_MENU  0x1D   /* Ctrl+] / Fn+Esc returns to Multi-OS Menu */
+#define ADV_KEY_HOTKEY_MOUSE 0x83   /* Fn+M toggles keyboard mouse mode */
+#define ADV_KEY_HOTKEY_TURBO 0x84   /* Fn+T toggles DOS Turbo/1x speed */
+#define ADV_KEY_HOTKEY_DISK  0x85   /* Fn+D hot-swaps DOS floppy image */
+#define ADV_KEY_HOTKEY_SHOT  0x86   /* Fn+S captures 320x240 BMP screenshot to SD */
+#define ADV_KEY_UP           0x8A   /* Fn+; (Cardputer Up arrow) */
+#define ADV_KEY_DOWN         0x8B   /* Fn+. (Cardputer Down arrow) */
+#define ADV_KEY_LEFT         0x8C   /* Fn+, (Cardputer Left arrow) */
+#define ADV_KEY_RIGHT        0x8D   /* Fn+/ (Cardputer Right arrow) */
 
 int  hal_kbd_read(uint8_t *out, size_t max_len, uint32_t timeout_ms);
 void hal_kbd_inject_str(const char *str);
@@ -140,6 +165,7 @@ uint64_t hal_time_us(void);
 void hal_sleep_ms(uint32_t ms);
 void hal_sleep_ns(uint64_t ns);
 void hal_get_random(void *buf, size_t len);
+bool hal_adv_is_qemu(void);
 
 /* Host visual simulator hook (no-op on ESP32) */
 #ifndef ESP_PLATFORM

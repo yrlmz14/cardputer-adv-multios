@@ -3,6 +3,7 @@
 #include "cpu.h"
 #include "hal_adv.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Convert Win32 COLORREF (0x00BBGGRR) to RGB565 */
@@ -164,17 +165,109 @@ static uint32_t hle_MessageBoxA(struct CPUState *cpu, uint32_t *args)
     return 1; /* IDOK */
 }
 
+static bool s_quit_posted = false;
+
+static uint32_t hle_Rectangle(struct CPUState *cpu, uint32_t *args)
+{
+    (void)cpu;
+    int l = (int)args[1], t = (int)args[2], r = (int)args[3], b = (int)args[4];
+    int w = r - l, h = b - t;
+    if (w <= 0 || h <= 0) return 0;
+    hal_disp_fill_rect(l, t, w, h, s_text_bg);
+    hal_disp_fill_rect(l, t, w, 1, ADV_COL_BLACK);
+    hal_disp_fill_rect(l, b - 1, w, 1, ADV_COL_BLACK);
+    hal_disp_fill_rect(l, t, 1, h, ADV_COL_BLACK);
+    hal_disp_fill_rect(r - 1, t, 1, h, ADV_COL_BLACK);
+    return 1;
+}
+
+static uint32_t hle_Ellipse(struct CPUState *cpu, uint32_t *args)
+{
+    (void)cpu;
+    int l = (int)args[1], t = (int)args[2], r = (int)args[3], b = (int)args[4];
+    int cx = (l + r) / 2, cy = (t + b) / 2;
+    int rx = (r - l) / 2, ry = (b - t) / 2;
+    if (rx <= 0 || ry <= 0) return 0;
+    int rx2 = rx * rx, ry2 = ry * ry;
+    for (int y = -ry; y <= ry; y++) {
+        for (int x = -rx; x <= rx; x++) {
+            int v = x * x * ry2 + y * y * rx2;
+            if (v <= rx2 * ry2) {
+                bool edge = ((abs(x) + 1) * (abs(x) + 1) * ry2 + (abs(y) + 1) * (abs(y) + 1) * rx2) > rx2 * ry2;
+                hal_disp_draw_pixel(cx + x, cy + y, edge ? ADV_COL_BLACK : s_text_bg);
+            }
+        }
+    }
+    return 1;
+}
+
+static uint32_t hle_PostQuitMessage(struct CPUState *cpu, uint32_t *args)
+{
+    (void)cpu; (void)args;
+    s_quit_posted = true;
+    return 0;
+}
+
+static uint32_t hle_GetMessageA(struct CPUState *cpu, uint32_t *args)
+{
+    (void)cpu;
+    uint32_t msg_va = args[0];
+    uint32_t hwnd   = args[1];
+    if (s_quit_posted) {
+        s_quit_posted = false;
+        if (msg_va) mem_write_u32(msg_va + 4, 0x0012); /* WM_QUIT */
+        return 0;
+    }
+    uint8_t ch = 0;
+    while (hal_kbd_read(&ch, 1, 50) != 1) {
+        if (hal_kbd_hotkey_menu_pending()) {
+            hal_kbd_clear_hotkeys();
+            ch = 27; /* Esc -> quit */
+            break;
+        }
+    }
+    if (ch == 27 || ch == ADV_KEY_HOTKEY_MENU) {
+        if (msg_va) {
+            mem_write_u32(msg_va + 0, hwnd);
+            mem_write_u32(msg_va + 4, 0x0012); /* WM_QUIT */
+            mem_write_u32(msg_va + 8, 0);
+            mem_write_u32(msg_va + 12, 0);
+        }
+        return 0;
+    }
+    if (msg_va) {
+        mem_write_u32(msg_va + 0, hwnd ? hwnd : 0x50001);
+        mem_write_u32(msg_va + 4, 0x0102); /* WM_CHAR */
+        mem_write_u32(msg_va + 8, (uint32_t)ch);
+        mem_write_u32(msg_va + 12, 1);
+        mem_write_u32(msg_va + 16, (uint32_t)(hal_time_us() / 1000ULL));
+        mem_write_u32(msg_va + 20, 160);
+        mem_write_u32(msg_va + 24, 120);
+    }
+    return 1;
+}
+
+static uint32_t hle_TranslateMessage(struct CPUState *cpu, uint32_t *args) { (void)cpu; (void)args; return 1; }
+static uint32_t hle_DispatchMessageA(struct CPUState *cpu, uint32_t *args) { (void)cpu; (void)args; return 0; }
+
 void register_gdi_adv_apis(void)
 {
+    s_quit_posted = false;
     hle_register("gdi32.dll",  "CreateSolidBrush", 0, hle_CreateSolidBrush, 1, false);
     hle_register("gdi32.dll",  "SetTextColor",     0, hle_SetTextColor,     2, false);
     hle_register("gdi32.dll",  "SetBkColor",       0, hle_SetBkColor,       2, false);
     hle_register("gdi32.dll",  "TextOutA",         0, hle_TextOutA,         5, false);
     hle_register("gdi32.dll",  "SetPixel",         0, hle_SetPixel,         4, false);
+    hle_register("gdi32.dll",  "Rectangle",        0, hle_Rectangle,        5, false);
+    hle_register("gdi32.dll",  "Ellipse",          0, hle_Ellipse,          5, false);
     hle_register("gdi32.dll",  "DeleteObject",     0, hle_DeleteObject,     1, false);
     hle_register("user32.dll", "FillRect",         0, hle_FillRect,         3, false);
     hle_register("user32.dll", "GetDC",            0, hle_GetDC,            1, false);
     hle_register("user32.dll", "ReleaseDC",        0, hle_ReleaseDC,        2, false);
     hle_register("user32.dll", "CreateWindowExA",  0, hle_CreateWindowExA, 12, false);
     hle_register("user32.dll", "MessageBoxA",      0, hle_MessageBoxA,      4, false);
+    hle_register("user32.dll", "GetMessageA",      0, hle_GetMessageA,      4, false);
+    hle_register("user32.dll", "TranslateMessage", 0, hle_TranslateMessage, 1, false);
+    hle_register("user32.dll", "DispatchMessageA", 0, hle_DispatchMessageA, 1, false);
+    hle_register("user32.dll", "PostQuitMessage",  0, hle_PostQuitMessage,  1, false);
 }

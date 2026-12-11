@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
@@ -116,6 +117,7 @@ static const uint8_t  DOS_CACHE_PAGES = 32;                /* 32 * 4KB = 128 KB 
 static const int8_t   DOS_NO_SLOT = -1;
 static const uint8_t  DOS_NO_PAGE = 0xFF;
 
+static const uint8_t  DOS_PINNED_PAGES = 4;                /* Pin 0x00000..0x03FFF (IVT/BDA/DOS) */
 static uint8_t  *s_cache_data = NULL;
 static int8_t    s_page_to_slot[128];
 static uint8_t   s_slot_page[32];
@@ -123,6 +125,8 @@ static uint64_t  s_slot_age[32];
 static bool      s_slot_dirty[32];
 static uint8_t   s_swap_valid[16];
 static uint64_t  s_access_clock = 0;
+static uint32_t  s_cache_hits = 0;
+static uint32_t  s_cache_misses = 0;
 static bool      s_mode_512k = false;
 
 #ifdef ESP_PLATFORM
@@ -185,13 +189,20 @@ static bool swap_write_back(uint8_t slot)
 
 static int8_t load_page(uint8_t page)
 {
+    /* Fast path: pinned low-memory pages 0..3 stay permanently in SRAM slots 0..3 */
+    if (page < DOS_PINNED_PAGES) {
+        s_cache_hits++;
+        return (int8_t)page;
+    }
     int8_t slot = s_page_to_slot[page];
     if (slot != DOS_NO_SLOT) {
+        s_cache_hits++;
         s_slot_age[slot] = ++s_access_clock;
         return slot;
     }
-    uint8_t victim = 0;
-    for (uint8_t i = 0; i < DOS_CACHE_PAGES; i++) {
+    s_cache_misses++;
+    uint8_t victim = DOS_PINNED_PAGES;
+    for (uint8_t i = DOS_PINNED_PAGES; i < DOS_CACHE_PAGES; i++) {
         if (s_slot_page[i] == DOS_NO_PAGE) { victim = i; break; }
         if (s_slot_age[i] < s_slot_age[victim]) victim = i;
     }
@@ -242,7 +253,13 @@ void guest_memory_clear(void)
     memset(s_slot_dirty, 0, sizeof(s_slot_dirty));
     memset(s_swap_valid, 0, sizeof(s_swap_valid));
     s_access_clock = 0;
+    s_cache_hits = 0;
+    s_cache_misses = 0;
     if (s_cache_data) memset(s_cache_data, 0, DOS_CACHE_PAGES * DOS_PAGE_SIZE);
+    for (uint8_t p = 0; p < DOS_PINNED_PAGES; p++) {
+        s_page_to_slot[p] = (int8_t)p;
+        s_slot_page[p] = p;
+    }
 }
 
 uint8_t guest_memory_read(uint32_t address)
@@ -318,65 +335,104 @@ bool cardputer_display_navigation_active(void) { return false; }
 void tft_log(const char *msg) { (void)msg; }
 void tft_log_num(const char *msg, unsigned long num) { (void)msg; (void)num; }
 
+static bool s_kbd_mouse_mode = false;
+
+static void composite_mouse_cursor(int cy, uint16_t *line)
+{
+    if (!fake86_mouse_visible() && !s_kbd_mouse_mode) return;
+    int mx = (int)fake86_mouse_x() / 2; /* 640 -> 320 */
+    int my = (int)fake86_mouse_y();
+    int dy = cy - my;
+    if (dy < 0 || dy >= 9) return;
+    /* 9-row crisp arrow cursor: 1=black outline, 2=white fill */
+    static const uint8_t cur[9][7] = {
+        {1,0,0,0,0,0,0},
+        {1,1,0,0,0,0,0},
+        {1,2,1,0,0,0,0},
+        {1,2,2,1,0,0,0},
+        {1,2,2,2,1,0,0},
+        {1,2,2,2,2,1,0},
+        {1,2,2,1,1,1,1},
+        {1,2,1,0,0,0,0},
+        {1,1,0,0,0,0,0},
+    };
+    for (int dx = 0; dx < 7; dx++) {
+        int px = mx + dx;
+        if (px < 0 || px >= ADV_LCD_W) continue;
+        uint8_t p = cur[dy][dx];
+        if (p == 1) line[px] = ADV_COL_BLACK;
+        else if (p == 2) line[px] = ADV_COL_WHITE;
+    }
+}
+
+static void dos_render_cga_row(int cy, bool emulated_graphics_mode, uint16_t *line)
+{
+    if (!emulated_graphics_mode) {
+        int row = cy >> 3;
+        int py  = cy & 7;
+        for (int col = 0; col < 80; col++) {
+            int off = (row * 80 + col) * 2;
+            uint8_t ch = gb_video_cga[off];
+            uint8_t attr = gb_video_cga[off + 1];
+            uint16_t fg = s_cga_text_pal[attr & 0x0F];
+            uint16_t bg = s_cga_text_pal[(attr >> 4) & 0x07];
+            uint8_t bits = gb_sdl_font_4x8[ch * 8 + py];
+            int bx = col * 4;
+            line[bx + 0] = (bits & 0x80) ? fg : bg;
+            line[bx + 1] = (bits & 0x40) ? fg : bg;
+            line[bx + 2] = (bits & 0x20) ? fg : bg;
+            line[bx + 3] = (bits & 0x10) ? fg : bg;
+        }
+    } else if (vidmode == 6) {
+        static const uint16_t aa_lut[4] = {
+            ADV_RGB565(0, 0, 0),
+            ADV_RGB565(120, 120, 120),
+            ADV_RGB565(120, 120, 120),
+            ADV_RGB565(255, 255, 255),
+        };
+        int bank = (cy & 1) ? 0x2000 : 0;
+        int row_off = bank + (cy >> 1) * 80;
+        for (int bx = 0; bx < 80; bx++) {
+            uint8_t b = gb_video_cga[(row_off + bx) & 0x3FFF];
+            int px = bx * 4;
+            line[px + 0] = aa_lut[(b >> 6) & 3];
+            line[px + 1] = aa_lut[(b >> 4) & 3];
+            line[px + 2] = aa_lut[(b >> 2) & 3];
+            line[px + 3] = aa_lut[b & 3];
+        }
+    } else {
+        int bank = (cy & 1) ? 0x2000 : 0;
+        int row_off = bank + (cy >> 1) * 80;
+        for (int bx = 0; bx < 80; bx++) {
+            uint8_t b = gb_video_cga[(row_off + bx) & 0x3FFF];
+            int px = bx * 4;
+            line[px + 0] = s_cga_gfx_pal[(b >> 6) & 3];
+            line[px + 1] = s_cga_gfx_pal[(b >> 4) & 3];
+            line[px + 2] = s_cga_gfx_pal[(b >> 2) & 3];
+            line[px + 3] = s_cga_gfx_pal[b & 3];
+        }
+    }
+    composite_mouse_cursor(cy, line);
+}
+
+static void dos_bmp_row_cb(uint16_t y, uint16_t *rgb565_320, void *ctx)
+{
+    (void)ctx;
+    if (y < 20) {
+        for (int i = 0; i < ADV_LCD_W; i++) rgb565_320[i] = ADV_COL_BLUE;
+    } else if (y < 220) {
+        dos_render_cga_row((int)y - 20, vidmode >= 4, rgb565_320);
+    } else {
+        for (int i = 0; i < ADV_LCD_W; i++) rgb565_320[i] = ADV_COL_NAVY;
+    }
+}
+
 void tft_blit_scaled(bool emulated_graphics_mode)
 {
     uint16_t line[ADV_LCD_W];
-    if (!emulated_graphics_mode) {
-        /* 80x25 CGA text -> 320x200 pixel-perfect with 4x8 font at y=20..219! */
-        for (int row = 0; row < 25; row++) {
-            for (int py = 0; py < 8; py++) {
-                for (int col = 0; col < 80; col++) {
-                    int off = (row * 80 + col) * 2;
-                    uint8_t ch = gb_video_cga[off];
-                    uint8_t attr = gb_video_cga[off + 1];
-                    uint16_t fg = s_cga_text_pal[attr & 0x0F];
-                    uint16_t bg = s_cga_text_pal[(attr >> 4) & 0x07];
-                    uint8_t bits = gb_sdl_font_4x8[ch * 8 + py];
-                    int bx = col * 4;
-                    line[bx + 0] = (bits & 0x80) ? fg : bg;
-                    line[bx + 1] = (bits & 0x40) ? fg : bg;
-                    line[bx + 2] = (bits & 0x20) ? fg : bg;
-                    line[bx + 3] = (bits & 0x10) ? fg : bg;
-                }
-                hal_disp_blit_scanline((uint16_t)(20 + row * 8 + py), line);
-            }
-        }
-    } else if (vidmode == 6) {
-        /* 640x200 1bpp CGA -> 3-level antialiased 320x200 (Windows 1.01 / 2.03!) */
-        static const uint16_t aa_lut[4] = {
-            ADV_RGB565(0, 0, 0),       /* 00: black */
-            ADV_RGB565(120, 120, 120), /* 01: half-lit (preserves 1px stems) */
-            ADV_RGB565(120, 120, 120), /* 10: half-lit (preserves 1px stems) */
-            ADV_RGB565(255, 255, 255), /* 11: white */
-        };
-        for (int y = 0; y < 200; y++) {
-            int bank = (y & 1) ? 0x2000 : 0;
-            int row_off = bank + (y >> 1) * 80;
-            for (int bx = 0; bx < 80; bx++) {
-                uint8_t b = gb_video_cga[(row_off + bx) & 0x3FFF];
-                int px = bx * 4;
-                line[px + 0] = aa_lut[(b >> 6) & 3];
-                line[px + 1] = aa_lut[(b >> 4) & 3];
-                line[px + 2] = aa_lut[(b >> 2) & 3];
-                line[px + 3] = aa_lut[b & 3];
-            }
-            hal_disp_blit_scanline((uint16_t)(20 + y), line);
-        }
-    } else {
-        /* 320x200 4-color CGA -> 1:1 pixel-perfect on 320x240 ILI9341! */
-        for (int y = 0; y < 200; y++) {
-            int bank = (y & 1) ? 0x2000 : 0;
-            int row_off = bank + (y >> 1) * 80;
-            for (int bx = 0; bx < 80; bx++) {
-                uint8_t b = gb_video_cga[(row_off + bx) & 0x3FFF];
-                int px = bx * 4;
-                line[px + 0] = s_cga_gfx_pal[(b >> 6) & 3];
-                line[px + 1] = s_cga_gfx_pal[(b >> 4) & 3];
-                line[px + 2] = s_cga_gfx_pal[(b >> 2) & 3];
-                line[px + 3] = s_cga_gfx_pal[b & 3];
-            }
-            hal_disp_blit_scanline((uint16_t)(20 + y), line);
-        }
+    for (int cy = 0; cy < 200; cy++) {
+        dos_render_cga_row(cy, emulated_graphics_mode, line);
+        hal_disp_blit_scanline((uint16_t)(20 + cy), line);
     }
 }
 
@@ -496,48 +552,12 @@ uint8_t cardputer_rtc_read_selected(void) {
     }
 }
 
-/* Minimal 8250 COM1 UART state so DOS MOUSE.COM probing works cleanly */
-static uint8_t  s_com1_ier = 0, s_com1_lcr = 0, s_com1_mcr = 0, s_com1_scr = 0;
-static uint16_t s_com1_div = 12;
-
-void cardputer_modem_init(void) {
-    s_com1_ier = s_com1_lcr = s_com1_mcr = s_com1_scr = 0;
-    s_com1_div = 12;
-}
-void cardputer_modem_poll(void) {}
-bool cardputer_modem_port(uint16_t port) { return (port >= 0x3F8 && port <= 0x3FF); }
-void cardputer_modem_write(uint16_t port, uint8_t value) {
-    uint8_t reg = (uint8_t)(port - 0x3F8);
-    if ((s_com1_lcr & 0x80) && reg <= 1) {
-        if (reg == 0) s_com1_div = (uint16_t)((s_com1_div & 0xFF00) | value);
-        else          s_com1_div = (uint16_t)((s_com1_div & 0x00FF) | ((uint16_t)value << 8));
-        return;
-    }
-    switch (reg) {
-        case 1: s_com1_ier = value; break;
-        case 3: s_com1_lcr = value; break;
-        case 4: s_com1_mcr = value; break;
-        case 7: s_com1_scr = value; break;
-        default: break;
-    }
-}
-uint8_t cardputer_modem_read(uint16_t port) {
-    uint8_t reg = (uint8_t)(port - 0x3F8);
-    if ((s_com1_lcr & 0x80) && reg <= 1) {
-        return (reg == 0) ? (uint8_t)(s_com1_div & 0xFF) : (uint8_t)(s_com1_div >> 8);
-    }
-    switch (reg) {
-        case 0: return 0x00;
-        case 1: return s_com1_ier;
-        case 2: return 0x01; /* No interrupt pending */
-        case 3: return s_com1_lcr;
-        case 4: return s_com1_mcr;
-        case 5: return 0x60; /* THRE | TEMT */
-        case 6: return 0x30; /* CTS | DSR */
-        case 7: return s_com1_scr;
-        default: return 0xFF;
-    }
-}
+/* Wire DOS COM1 (0x3F8..0x3FF) to real Wi-Fi Hayes Modem in hal_wifi_modem.c */
+void cardputer_modem_init(void)  { hal_wifi_modem_init(); }
+void cardputer_modem_poll(void)  { hal_wifi_modem_poll(); }
+bool cardputer_modem_port(uint16_t port) { return hal_wifi_modem_port(port); }
+void cardputer_modem_write(uint16_t port, uint8_t value) { hal_wifi_modem_write(port, value); }
+uint8_t cardputer_modem_read(uint16_t port) { return hal_wifi_modem_read(port); }
 
 extern "C" {
 void cardputer_speaker_init(void) {}
@@ -552,6 +572,47 @@ void cardputer_speaker_set_pc_speaker(uint8_t gate, uint8_t data, uint32_t divis
         hal_audio_set_tone(false, 0);
     }
 }
+}
+
+/* ============================================================================
+ * Hot-Swap Floppy Picker on 1.14" HUD (Fn+D) — keeps 2.4" screen intact!
+ * ============================================================================ */
+static void dos_hud_hotswap_floppy(void)
+{
+    char names[6][40];
+    int count = 0;
+    DIR *d = opendir("/sd/dos");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && count < 6) {
+            const char *n = ent->d_name;
+            size_t len = strlen(n);
+            if (len > 4 && strcasecmp(n + len - 4, ".img") == 0) {
+                snprintf(names[count++], sizeof(names[0]), "%s", n);
+            }
+        }
+        closedir(d);
+    }
+    if (count == 0) {
+        hal_hud_status("DOS Floppy Swap", "No /sd/dos/*.img found", "Insert SD with .img files", "Press any key...");
+        uint8_t dummy = 0;
+        hal_kbd_read(&dummy, 1, 1500);
+        return;
+    }
+    char l1[40], l2[40], l3[40];
+    snprintf(l1, sizeof(l1), "1:%s %s", names[0], (count > 1) ? names[1] : "");
+    snprintf(l2, sizeof(l2), "%s%s %s", (count > 2) ? "3:" : "", (count > 2) ? names[2] : "", (count > 3) ? names[3] : "");
+    snprintf(l3, sizeof(l3), "Pick 1-%d (q=cancel)", count);
+    hal_hud_status("Hot-Swap Drive A:", l1, l2, l3);
+
+    uint8_t ch = 0;
+    if (hal_kbd_read(&ch, 1, 8000) == 1 && ch >= '1' && ch <= (uint8_t)('0' + count)) {
+        char full[96];
+        snprintf(full, sizeof(full), "/sd/dos/%s", names[ch - '1']);
+        if (open_dos_image(full)) {
+            hal_hud_status("Drive A: Swapped!", names[ch - '1'], "Hot-swap active", "Returning to DOS...");
+        }
+    }
 }
 
 /* ============================================================================
@@ -593,6 +654,8 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     totalexec = 0;
     vidmode = 3;
     scrmodechange = 0;
+    s_kbd_mouse_mode = false;
+    bool turbo_mode = true;
 
     if (!guest_memory_init()) {
         return -1;
@@ -600,7 +663,6 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
 
     const char *chosen_img = img_path;
     if (!chosen_img || !chosen_img[0]) {
-        /* Try default SD or internal Flash images if available */
         const char *candidates[] = {
             "/sd/dos/cardputer86.img",
             "/sd/dos/win1.img",
@@ -619,8 +681,8 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     cardputer_display_init();
     hal_hud_status("DOS / ADV86 8086",
                    has_disk ? gb_disk_image.path : "BIOS/ROM (no .img)",
-                   guest_memory_512k_enabled() ? "RAM: 512 KB (Flash Swap)" : "RAM: 128 KB (SRAM)",
-                   "CGA 320x200 1:1");
+                   guest_memory_512k_enabled() ? "RAM: 512K (Pinned Swap)" : "RAM: 128K (SRAM)",
+                   "Fn+M:Mouse T:Turbo D:Disk S:Shot");
 
     /* Match ADV86 CardPuter86.ino exact boot sequence */
     guest_memory_clear();
@@ -643,6 +705,8 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     uint32_t steps = 0;
     uint32_t last_render_ms = millis();
     uint32_t last_imu_ms = last_render_ms;
+    uint32_t last_hud_ms = last_render_ms;
+    uint64_t last_exec = 0;
     hal_kbd_clear_hotkeys();
 
     while (running) {
@@ -650,14 +714,15 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
             hal_kbd_clear_hotkeys();
             break;
         }
-        exec86(5000);
+        exec86(turbo_mode ? 5000 : 2000);
+        cardputer_modem_poll();
         timing();
         if (scrmodechange) {
             doscrmodechange();
         }
         steps++;
 
-        /* Poll non-blocking keyboard input & Fn+J Jev HUD assistant */
+        /* Poll non-blocking keyboard input & Fn hotkeys */
         uint8_t ch = 0;
         if (hal_kbd_read(&ch, 1, 0) == 1) {
             if (ch == ADV_KEY_HOTKEY_MENU) break;
@@ -668,10 +733,33 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
                     hal_kbd_inject_str(jcmd);
                     hal_kbd_inject_str("\n");
                 }
-                hal_hud_status("DOS / ADV86 8086",
-                               has_disk ? gb_disk_image.path : "BIOS/ROM (no .img)",
-                               guest_memory_512k_enabled() ? "RAM: 512 KB (Flash Swap)" : "RAM: 128 KB (SRAM)",
-                               hal_imu_available() ? "BMI270 Tilt-Mouse: ON" : "CGA 320x200 1:1");
+            } else if (ch == ADV_KEY_HOTKEY_MOUSE) {
+                s_kbd_mouse_mode = !s_kbd_mouse_mode;
+                fake86_mouse_set_buttons(false, false);
+            } else if (ch == ADV_KEY_HOTKEY_TURBO) {
+                turbo_mode = !turbo_mode;
+            } else if (ch == ADV_KEY_HOTKEY_DISK) {
+                dos_hud_hotswap_floppy();
+            } else if (ch == ADV_KEY_HOTKEY_SHOT) {
+                char spath[80];
+                bool ok = hal_screenshot_auto_sd(dos_bmp_row_cb, NULL, spath, sizeof(spath));
+                hal_hud_status("DOS Screenshot", ok ? "Saved BMP!" : "Capture Failed",
+                               ok ? spath : "Check microSD", "Continuing...");
+            } else if (s_kbd_mouse_mode) {
+                const int16_t step = 12;
+                if (ch == ADV_KEY_UP || ch == 'w')         fake86_mouse_move(0, -step);
+                else if (ch == ADV_KEY_DOWN || ch == 's')  fake86_mouse_move(0, step);
+                else if (ch == ADV_KEY_LEFT || ch == 'a')  fake86_mouse_move(-step, 0);
+                else if (ch == ADV_KEY_RIGHT || ch == 'd') fake86_mouse_move(step, 0);
+                else if (ch == '\n' || ch == '\r') {
+                    fake86_mouse_set_buttons(true, false);
+                    exec86(500);
+                    fake86_mouse_set_buttons(false, false);
+                } else if (ch == '\b' || ch == 0x7F) {
+                    fake86_mouse_set_buttons(false, true);
+                    exec86(500);
+                    fake86_mouse_set_buttons(false, false);
+                }
             } else {
                 uint8_t sc = ascii_to_xt_scancode((char)ch);
                 if (sc) {
@@ -693,6 +781,21 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
             tft_blit_scaled(vidmode >= 4);
             last_render_ms = now;
         }
+        if (now - last_hud_ms >= 1000) {
+            uint64_t kips = (totalexec - last_exec) / 1000ULL;
+            last_exec = totalexec;
+            uint32_t tot = s_cache_hits + s_cache_misses;
+            uint32_t hit_pct = tot ? (uint32_t)((uint64_t)s_cache_hits * 100ULL / tot) : 100;
+            int bat = hal_battery_percent();
+            char l1[40], l2[40], l3[40];
+            snprintf(l1, sizeof(l1), "%u kIPS | Hit:%u%% | %s",
+                     (unsigned)kips, (unsigned)hit_pct, turbo_mode ? "TURBO" : "1x");
+            snprintf(l2, sizeof(l2), "Mouse:%s | Bat:%d%%",
+                     s_kbd_mouse_mode ? "KBD" : (hal_imu_available() ? "IMU" : "INT33"), bat);
+            snprintf(l3, sizeof(l3), "M:Mouse T:Spd D:Disk S:BMP");
+            hal_hud_status("DOS / Win 1-2", l1, l2, l3);
+            last_hud_ms = now;
+        }
 
         if (max_steps > 0 && steps >= max_steps) {
             tft_blit_scaled(vidmode >= 4);
@@ -704,6 +807,7 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     }
 
     cardputer_speaker_mute();
+    hal_wifi_modem_deinit();
     if (s_disk_fp) { fclose(s_disk_fp); s_disk_fp = NULL; }
     swap_unmount();
     return (int64_t)totalexec;
