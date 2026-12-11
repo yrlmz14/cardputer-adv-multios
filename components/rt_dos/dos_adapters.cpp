@@ -129,59 +129,74 @@ static uint32_t  s_cache_hits = 0;
 static uint32_t  s_cache_misses = 0;
 static bool      s_mode_512k = false;
 
-#ifdef ESP_PLATFORM
-static const esp_partition_t *s_swap_part = NULL;
-static wl_handle_t s_swap_wl = WL_INVALID_HANDLE;
-#else
-static uint8_t s_host_swap[512 * 1024];
-#endif
+/*
+ * 512 KB DOS Swap backed by microSD file (/sd/.dos_swap.bin) — ZERO internal Flash wear!
+ * Falls back cleanly to 128 KB pure-SRAM mode when no microSD card is mounted.
+ */
+static FILE *s_swap_fp = NULL;
 
 static bool swap_mount(void)
 {
+    if (s_swap_fp) return true;
 #ifdef ESP_PLATFORM
-    if (s_swap_wl != WL_INVALID_HANDLE) return true;
-    s_swap_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "swap");
-    if (!s_swap_part) {
-        ESP_LOGW(TAG, "swap partition not found; falling back to 128 KB RAM");
+    if (!hal_adv_sd_mounted()) {
+        ESP_LOGI(TAG, "No microSD mounted: using 128 KB pure-SRAM mode (zero Flash wear)");
         return false;
     }
-    if (wl_mount(s_swap_part, &s_swap_wl) != ESP_OK ||
-        wl_sector_size(s_swap_wl) != DOS_PAGE_SIZE ||
-        wl_size(s_swap_wl) < gb_max_ram) {
-        if (s_swap_wl != WL_INVALID_HANDLE) wl_unmount(s_swap_wl);
-        s_swap_wl = WL_INVALID_HANDLE;
-        return false;
-    }
-    ESP_LOGI(TAG, "Mounted 512 KB DOS Flash swap partition (wl_size=%u)", (unsigned)wl_size(s_swap_wl));
-    return true;
+    const char *swap_path = "/sd/.dos_swap.bin";
 #else
-    memset(s_host_swap, 0, sizeof(s_host_swap));
-    return true;
+    const char *swap_path = "/tmp/.dos_swap.bin";
 #endif
+    s_swap_fp = fopen(swap_path, "r+b");
+    if (!s_swap_fp) {
+        s_swap_fp = fopen(swap_path, "w+b");
+    }
+    if (!s_swap_fp) {
+#ifdef ESP_PLATFORM
+        ESP_LOGW(TAG, "Could not open %s; falling back to 128 KB pure-SRAM", swap_path);
+#endif
+        return false;
+    }
+    /* Ensure file is at least 512 KB (pre-allocated once, reused on subsequent boots) */
+    fseek(s_swap_fp, 0, SEEK_END);
+    long cur_sz = ftell(s_swap_fp);
+    if (cur_sz < (long)gb_max_ram) {
+        uint8_t zero[512];
+        memset(zero, 0, sizeof(zero));
+        fseek(s_swap_fp, 0, SEEK_SET);
+        for (uint32_t off = 0; off < gb_max_ram; off += sizeof(zero)) {
+            if (fwrite(zero, 1, sizeof(zero), s_swap_fp) != sizeof(zero)) {
+                fclose(s_swap_fp);
+                s_swap_fp = NULL;
+                return false;
+            }
+        }
+        fflush(s_swap_fp);
+    }
+    setvbuf(s_swap_fp, NULL, _IONBF, 0);
+#ifdef ESP_PLATFORM
+    ESP_LOGI(TAG, "Mounted 512 KB microSD swap file: %s (zero internal Flash wear)", swap_path);
+#endif
+    return true;
 }
 
 static void swap_unmount(void)
 {
-#ifdef ESP_PLATFORM
-    if (s_swap_wl != WL_INVALID_HANDLE) {
-        wl_unmount(s_swap_wl);
-        s_swap_wl = WL_INVALID_HANDLE;
+    if (s_swap_fp) {
+        fclose(s_swap_fp);
+        s_swap_fp = NULL;
     }
-#endif
 }
 
 static bool swap_write_back(uint8_t slot)
 {
     if (!s_slot_dirty[slot] || s_slot_page[slot] == DOS_NO_PAGE) return true;
-    size_t off = (size_t)s_slot_page[slot] * DOS_PAGE_SIZE;
-#ifdef ESP_PLATFORM
-    if (wl_erase_range(s_swap_wl, off, DOS_PAGE_SIZE) != ESP_OK ||
-        wl_write(s_swap_wl, off, s_cache_data + slot * DOS_PAGE_SIZE, DOS_PAGE_SIZE) != ESP_OK) {
+    if (!s_swap_fp) return false;
+    long off = (long)((size_t)s_slot_page[slot] * DOS_PAGE_SIZE);
+    if (fseek(s_swap_fp, off, SEEK_SET) != 0 ||
+        fwrite(s_cache_data + slot * DOS_PAGE_SIZE, 1, DOS_PAGE_SIZE, s_swap_fp) != DOS_PAGE_SIZE) {
         return false;
     }
-#else
-    memcpy(s_host_swap + off, s_cache_data + slot * DOS_PAGE_SIZE, DOS_PAGE_SIZE);
-#endif
     s_swap_valid[s_slot_page[slot] >> 3] |= (uint8_t)(1u << (s_slot_page[slot] & 7));
     s_slot_dirty[slot] = false;
     return true;
@@ -211,11 +226,11 @@ static int8_t load_page(uint8_t page)
 
     uint8_t *dst = s_cache_data + victim * DOS_PAGE_SIZE;
     if (s_swap_valid[page >> 3] & (1u << (page & 7))) {
-#ifdef ESP_PLATFORM
-        if (wl_read(s_swap_wl, (size_t)page * DOS_PAGE_SIZE, dst, DOS_PAGE_SIZE) != ESP_OK) return DOS_NO_SLOT;
-#else
-        memcpy(dst, s_host_swap + (size_t)page * DOS_PAGE_SIZE, DOS_PAGE_SIZE);
-#endif
+        if (!s_swap_fp ||
+            fseek(s_swap_fp, (long)((size_t)page * DOS_PAGE_SIZE), SEEK_SET) != 0 ||
+            fread(dst, 1, DOS_PAGE_SIZE, s_swap_fp) != DOS_PAGE_SIZE) {
+            return DOS_NO_SLOT;
+        }
     } else {
         memset(dst, 0, DOS_PAGE_SIZE);
     }
@@ -322,7 +337,7 @@ void cardputer_display_init(void)
     hal_disp_fill_rect(0, 0, ADV_LCD_W, 18, ADV_COL_BLUE);
     hal_disp_draw_text(4, 5, "ADV86 DOS / Win 1.01 & 2.03 (320x200 1:1)", ADV_COL_WHITE, ADV_COL_BLUE);
     hal_disp_fill_rect(0, 220, ADV_LCD_W, 20, ADV_COL_NAVY);
-    hal_disp_draw_text(4, 226, "Fn+J: Jev DOS AI | Fn+Esc: Menu | 512K Swap", ADV_COL_YELLOW, ADV_COL_NAVY);
+    hal_disp_draw_text(4, 226, "Fn+J:Jev | Fn+M:Mouse | Fn+S:BMP | SD-Swap", ADV_COL_YELLOW, ADV_COL_NAVY);
 }
 
 void cardputer_display_clear(unsigned char color_index)
@@ -681,7 +696,7 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     cardputer_display_init();
     hal_hud_status("DOS / ADV86 8086",
                    has_disk ? gb_disk_image.path : "BIOS/ROM (no .img)",
-                   guest_memory_512k_enabled() ? "RAM: 512K (Pinned Swap)" : "RAM: 128K (SRAM)",
+                   guest_memory_512k_enabled() ? "RAM: 512K (SD-Swap)" : "RAM: 128K (Pure SRAM)",
                    "Fn+M:Mouse T:Turbo D:Disk S:Shot");
 
     /* Match ADV86 CardPuter86.ino exact boot sequence */
