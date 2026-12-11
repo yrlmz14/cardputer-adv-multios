@@ -179,6 +179,8 @@ static i2c_master_dev_handle_t s_es8311 = NULL;
 static i2s_chan_handle_t s_i2s_tx = NULL;
 static volatile bool     s_tone_on = false;
 static volatile uint32_t s_tone_hz = 0;
+static volatile int      s_audio_vol = 70;
+static volatile int32_t  s_audio_env = 0;
 
 #define AUDIO_TASK_STACK_WORDS 1024
 static StackType_t  s_audio_stack[AUDIO_TASK_STACK_WORDS];
@@ -202,8 +204,11 @@ static void audio_speaker_task(void *arg)
         }
         uint32_t half_period = AUDIO_SR / (s_tone_hz * 2);
         if (half_period == 0) half_period = 1;
+        int32_t target_amp = (s_audio_vol * 48); /* 0..4800 */
         for (int i = 0; i < 128; i++) {
-            int16_t s = ((phase / half_period) & 1u) ? 4096 : -4096;
+            if (s_audio_env < target_amp) s_audio_env += 64;
+            else if (s_audio_env > target_amp) s_audio_env -= 64;
+            int16_t s = (int16_t)(((phase / half_period) & 1u) ? s_audio_env : -s_audio_env);
             pcm[i] = s;
             phase++;
         }
@@ -214,6 +219,14 @@ static void audio_speaker_task(void *arg)
 
 static void init_es8311_audio(void)
 {
+    /* Load saved volume from NVS (default 70%) */
+    nvs_handle_t nh;
+    if (nvs_open("adv_audio", NVS_READONLY, &nh) == ESP_OK) {
+        int32_t v = 70;
+        if (nvs_get_i32(nh, "vol", &v) == ESP_OK && v >= 0 && v <= 100) s_audio_vol = (int)v;
+        nvs_close(nh);
+    }
+
     i2c_master_bus_handle_t bus = hal_adv_get_i2c_bus();
     if (!bus || hal_adv_is_qemu()) return;
 
@@ -237,7 +250,7 @@ static void init_es8311_audio(void)
     es8311_write(0x0E, 0x02); /* Enable analog PGA/DAC */
     es8311_write(0x12, 0x00); /* Power up DAC */
     es8311_write(0x13, 0x10); /* Enable output drive */
-    es8311_write(0x32, 0xBF); /* DAC volume */
+    es8311_write(0x32, (uint8_t)((s_audio_vol * 220) / 100)); /* DAC volume */
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     if (i2s_new_channel(&chan_cfg, &s_i2s_tx, NULL) == ESP_OK) {
@@ -256,8 +269,7 @@ static void init_es8311_audio(void)
             i2s_channel_enable(s_i2s_tx) == ESP_OK) {
             xTaskCreateStaticPinnedToCore(audio_speaker_task, "pc_spk", AUDIO_TASK_STACK_WORDS,
                                           NULL, 3, s_audio_stack, &s_audio_tcb, 0);
-            ESP_LOGI(TAG, "ES8311 + I2S0 PC Speaker ready (BCLK=%d DOUT=%d WS=%d)",
-                     PIN_I2S_BCLK, PIN_I2S_DOUT, PIN_I2S_WS);
+            ESP_LOGI(TAG, "ES8311 + I2S0 PC Speaker ready (vol=%d%%)", s_audio_vol);
         }
     }
 }
@@ -266,7 +278,26 @@ void hal_audio_set_tone(bool enable, uint32_t freq_hz)
 {
     s_tone_hz = freq_hz;
     s_tone_on = enable && (freq_hz >= 20 && freq_hz <= 10000);
+    if (!s_tone_on) s_audio_env = 0;
 }
+
+void hal_audio_set_volume(int pct)
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    s_audio_vol = pct;
+    if (s_es8311) {
+        es8311_write(0x32, (uint8_t)((s_audio_vol * 220) / 100));
+    }
+    nvs_handle_t nh;
+    if (nvs_open("adv_audio", NVS_READWRITE, &nh) == ESP_OK) {
+        nvs_set_i32(nh, "vol", (int32_t)s_audio_vol);
+        nvs_commit(nh);
+        nvs_close(nh);
+    }
+}
+
+int hal_audio_get_volume(void) { return s_audio_vol; }
 
 void hal_periph_init(void)
 {
@@ -276,6 +307,7 @@ void hal_periph_init(void)
 }
 
 #else /* Host simulator stubs */
+static int s_sim_vol = 70;
 void hal_periph_load_display_cfg_nvs(void) {}
 void hal_periph_init(void) {}
 bool hal_adv_save_display_cfg_nvs(const adv_display_cfg_t *cfg) { (void)cfg; return true; }
@@ -283,4 +315,6 @@ int  hal_battery_percent(void) { return 88; }
 bool hal_imu_available(void) { return false; }
 bool hal_imu_read_tilt(int16_t *out_dx, int16_t *out_dy) { (void)out_dx; (void)out_dy; return false; }
 void hal_audio_set_tone(bool enable, uint32_t freq_hz) { (void)enable; (void)freq_hz; }
+void hal_audio_set_volume(int pct) { s_sim_vol = (pct < 0) ? 0 : (pct > 100 ? 100 : pct); }
+int  hal_audio_get_volume(void) { return s_sim_vol; }
 #endif

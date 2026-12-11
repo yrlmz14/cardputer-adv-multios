@@ -77,12 +77,28 @@ static void run_jev_interactive(void)
     hal_disp_fill_rect(0, 0, ADV_LCD_W, 22, ADV_COL_NAVY);
     hal_disp_draw_text(8, 7, "Jev System-1 v2 Command Chooser (INT8 Auto)", ADV_COL_YELLOW, ADV_COL_NAVY);
 
-    hal_disp_draw_text(8, 32, "Domain: [a] Auto [d] DOS/Win [l] Linux [o] OS", ADV_COL_CYAN, ADV_COL_BLACK);
-    printf("\n[JEV] Choose domain (a=Auto, d=DOS/Win, l=Linux, o=OS-Route): ");
+    hal_disp_draw_text(8, 32, "Domain: [a] Auto [d] DOS [l] Linux [m] Teach", ADV_COL_CYAN, ADV_COL_BLACK);
+    printf("\n[JEV] Choose domain (a=Auto, d=DOS/Win, l=Linux, o=OS-Route, m=Teach-Macro): ");
     fflush(stdout);
 
     char dom_line[16];
     hal_kbd_readline(dom_line, sizeof(dom_line), false);
+    if (dom_line[0] == 'm' || dom_line[0] == 'M') {
+        printf("[JEV-MACRO] Enter 'intent=COMMAND' (e.g. 'my game=DIGGER'): ");
+        fflush(stdout);
+        hal_disp_draw_text(8, 52, "Type: intent=COMMAND + Enter", ADV_COL_YELLOW, ADV_COL_BLACK);
+        char rule[96];
+        if (hal_kbd_readline(rule, sizeof(rule), false) > 0) {
+            char *eq = strchr(rule, '=');
+            if (eq && eq > rule && eq[1]) {
+                *eq = '\0';
+                bool ok = jev_add_custom_rule(rule, eq + 1);
+                printf("[JEV-MACRO] Saved: %s ('%s' => '%s')\n", ok ? "OK" : "FAIL", rule, eq + 1);
+                fflush(stdout);
+            }
+        }
+        return;
+    }
     jev_domain_t dom = JEV_DOMAIN_AUTO;
     const char *dom_name = "Auto";
     if (dom_line[0] == 'd' || dom_line[0] == 'D') { dom = JEV_DOMAIN_DOS; dom_name = "DOS"; }

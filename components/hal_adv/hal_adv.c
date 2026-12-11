@@ -601,6 +601,10 @@ static void kbd_poll_task(void *arg)
                 if (mod_fn && ch == 't') { push_input_byte(ADV_KEY_HOTKEY_TURBO); continue; }
                 if (mod_fn && ch == 'd') { push_input_byte(ADV_KEY_HOTKEY_DISK); continue; }
                 if (mod_fn && ch == 's') { push_input_byte(ADV_KEY_HOTKEY_SHOT); continue; }
+                if (mod_fn && ch == '5') { push_input_byte(ADV_KEY_HOTKEY_SAVE); continue; }
+                if (mod_fn && ch == '9') { push_input_byte(ADV_KEY_HOTKEY_LOAD); continue; }
+                if (mod_fn && ch == '[') { push_input_byte(ADV_KEY_HOTKEY_VOLDN); continue; }
+                if (mod_fn && ch == ']') { push_input_byte(ADV_KEY_HOTKEY_VOLUP); continue; }
                 if (mod_fn && ch == ';') { push_input_byte(ADV_KEY_UP); continue; }
                 if (mod_fn && ch == '.') { push_input_byte(ADV_KEY_DOWN); continue; }
                 if (mod_fn && ch == ',') { push_input_byte(ADV_KEY_LEFT); continue; }

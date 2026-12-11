@@ -5,17 +5,29 @@ Espressif's qemu-system-xtensa (-M esp32s3, 8MB Flash, 512KB SRAM, 0 PSRAM),
 driving all 8 Multi-OS & peripheral stages over UART0.
 """
 
+import glob
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import time
 
-PROJECT = "/home/antigravity/cardputer-adv-multios"
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(PROJECT, "build")
 FLASH_IMG = os.path.join(BUILD, "cardputer-adv-multios-8mb.bin")
-QEMU_BIN = "/home/antigravity/.espressif/tools/qemu-xtensa/esp_develop_9.0.0_20240606/qemu/bin/qemu-system-xtensa"
+
+def _find_qemu():
+    p = shutil.which("qemu-system-xtensa")
+    if p:
+        return p
+    for cand in sorted(glob.glob(os.path.expanduser("~/.espressif/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa")), reverse=True):
+        if os.path.exists(cand):
+            return cand
+    return "/home/antigravity/.espressif/tools/qemu-xtensa/esp_develop_9.0.0_20240606/qemu/bin/qemu-system-xtensa"
+
+QEMU_BIN = _find_qemu()
 
 
 def make_8mb_flash():
@@ -60,6 +72,10 @@ def run_qemu_tests():
     log_buf = bytearray()
 
     def wait_for(pattern: bytes, timeout: float = 25.0):
+        if b"Guru Meditation" in log_buf or b"assert failed" in log_buf:
+            raise RuntimeError("ESP32-S3 PANIC DETECTED IN QEMU!")
+        if pattern in log_buf:
+            return
         t0 = time.time()
         while time.time() - t0 < timeout:
             if proc.poll() is not None:
@@ -108,19 +124,26 @@ def run_qemu_tests():
         wait_for(b"Select [1=DOS", timeout=15.0)
         print("\n[TEST 3/10] Wi-Fi COM1 Hayes Modem NVS Credentials Save OK!")
 
-        # 4. Jev v2 Interactive Auto-Domain Command Chooser
+        # 4. Jev v2 Interactive Auto-Domain + Custom Teachable Macro
         log_buf.clear()
+        send("5\n")
+        wait_for(b"Choose domain", timeout=10.0)
+        send("m\n")
+        wait_for(b"[JEV-MACRO]", timeout=10.0)
+        send("my game=DIGGER\n")
+        wait_for(b"[JEV-MACRO] Saved: OK", timeout=10.0)
+        wait_for(b"Select [1=DOS", timeout=15.0)
         send("5\n")
         wait_for(b"Choose domain", timeout=10.0)
         send("a\n")
         wait_for(b"Query:", timeout=10.0)
-        send("open excel\n")
-        wait_for(b"#1: EXCEL", timeout=10.0)
+        send("my game\n")
+        wait_for(b"#1: DIGGER", timeout=10.0)
         send("\n")
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 4/10] Jev v2 Auto-Domain ('open excel' -> EXCEL) OK!")
+        print("\n[TEST 4/10] Jev v2 Teachable Custom Macro ('my game' -> DIGGER 100%) OK!")
 
-        # 5. Linux i386 HLE v2 (uname + Fn+J Jev HUD injection + echo)
+        # 5. Linux i386 HLE v2 (uname + Fn+J Jev HUD + edit + httpget + echo)
         log_buf.clear()
         send("2\n")
         wait_for(b"Linux HLE v2", timeout=20.0)
@@ -132,12 +155,20 @@ def run_qemu_tests():
         wait_for(b"Pick [Enter=#1", timeout=10.0)
         send("\n")  # Inject #1 ('mem') straight into mini_sh!
         wait_for(b"brk:", timeout=15.0)
+        send("edit /tmp/t\n")
+        wait_for(b"=== EDIT:", timeout=15.0)
+        send("hello cardputer\n")
+        send(":p\n")
+        wait_for(b"hello cardputer", timeout=15.0)
+        send(":q\n")
+        send("httpget example.com /\n")
+        wait_for(b"httpget:", timeout=15.0)
         send("echo QEMU_ESP32S3_LINUX_V2_OK\n")
         wait_for(b"QEMU_ESP32S3_LINUX_V2_OK", timeout=15.0)
         send("exit\n")
         wait_for(b"[LINUX] Returned code=0", timeout=20.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 5/10] Linux i386 HLE v2 (uname + Fn+J Jev HUD) OK!")
+        print("\n[TEST 5/10] Linux i386 HLE v2 (uname + Fn+J HUD + edit + httpget) OK!")
 
         # 6. Win32 HLE: Interactive 320x240 GUI Calculator (24*3= -> exit=72!)
         log_buf.clear()

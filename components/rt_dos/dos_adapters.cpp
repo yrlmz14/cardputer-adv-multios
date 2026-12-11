@@ -631,6 +631,136 @@ static void dos_hud_hotswap_floppy(void)
 }
 
 /* ============================================================================
+ * Instant DOS / Windows 1.01 & 2.03 Save & Load States (Fn+5 Save / Fn+9 Load)
+ * Streams 512 KB guest RAM + 8086 CPU + CGA VRAM + PIT/PIC to /sd/dos/state.sav
+ * ============================================================================ */
+extern void cpu_serialize_state(uint8_t out[40]);
+extern void cpu_deserialize_state(const uint8_t in[40]);
+extern struct i8253_s i8253;
+extern struct structpic i8259;
+
+typedef struct {
+    char     magic[8];          /* "ADV86SV1" */
+    uint32_t ram_size;
+    uint8_t  vidmode;
+    uint8_t  mode_512k;
+    uint8_t  pad[2];
+    uint8_t  cpu[40];
+    uint8_t  portram[51];
+    uint8_t  swap_valid[16];
+    struct i8253_s pit;
+    struct structpic pic;
+} dos_savestate_hdr_t;
+
+static const char *dos_default_save_path(void)
+{
+#ifdef ESP_PLATFORM
+    return "/sd/dos/state.sav";
+#else
+    return "/tmp/dos_state.sav";
+#endif
+}
+
+extern "C" bool rt_dos_save_state(const char *path)
+{
+    const char *p = (path && path[0]) ? path : dos_default_save_path();
+    FILE *fp = fopen(p, "wb");
+    if (!fp) return false;
+
+    /* Flush all dirty LRU pages to backing swap first */
+    if (s_mode_512k) {
+        for (uint8_t s = 0; s < DOS_CACHE_PAGES; s++) {
+            swap_write_back(s);
+        }
+    }
+
+    dos_savestate_hdr_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    memcpy(hdr.magic, "ADV86SV1", 8);
+    hdr.ram_size  = guest_memory_size();
+    hdr.vidmode   = vidmode;
+    hdr.mode_512k = s_mode_512k ? 1 : 0;
+    cpu_serialize_state(hdr.cpu);
+    memcpy(hdr.portram, gb_portramTiny, sizeof(hdr.portram));
+    memcpy(hdr.swap_valid, s_swap_valid, sizeof(hdr.swap_valid));
+    hdr.pit = i8253;
+    hdr.pic = i8259;
+
+    bool ok = (fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr)) &&
+              (fwrite(gb_video_cga, 1, sizeof(gb_video_cga), fp) == sizeof(gb_video_cga));
+
+    if (s_mode_512k && !s_swap_fp) swap_mount();
+    if (ok) {
+        uint8_t pg[DOS_PAGE_SIZE];
+        uint32_t pages = hdr.ram_size / DOS_PAGE_SIZE;
+        for (uint32_t i = 0; i < pages && ok; i++) {
+            if (!s_mode_512k) {
+                memcpy(pg, s_cache_data + i * DOS_PAGE_SIZE, DOS_PAGE_SIZE);
+            } else if (i < DOS_PINNED_PAGES) {
+                memcpy(pg, s_cache_data + i * DOS_PAGE_SIZE, DOS_PAGE_SIZE);
+            } else if (s_swap_valid[i >> 3] & (1u << (i & 7))) {
+                if (!s_swap_fp || fseek(s_swap_fp, (long)(i * DOS_PAGE_SIZE), SEEK_SET) != 0 ||
+                    fread(pg, 1, DOS_PAGE_SIZE, s_swap_fp) != DOS_PAGE_SIZE) {
+                    ok = false; break;
+                }
+            } else {
+                memset(pg, 0, DOS_PAGE_SIZE);
+            }
+            if (fwrite(pg, 1, DOS_PAGE_SIZE, fp) != DOS_PAGE_SIZE) ok = false;
+        }
+    }
+    fclose(fp);
+    return ok;
+}
+
+extern "C" bool rt_dos_load_state(const char *path)
+{
+    const char *p = (path && path[0]) ? path : dos_default_save_path();
+    FILE *fp = fopen(p, "rb");
+    if (!fp) return false;
+
+    dos_savestate_hdr_t hdr;
+    if (fread(&hdr, 1, sizeof(hdr), fp) != sizeof(hdr) ||
+        memcmp(hdr.magic, "ADV86SV1", 8) != 0 ||
+        hdr.ram_size > guest_memory_size()) {
+        fclose(fp);
+        return false;
+    }
+    if (fread(gb_video_cga, 1, sizeof(gb_video_cga), fp) != sizeof(gb_video_cga)) {
+        fclose(fp);
+        return false;
+    }
+
+    if (s_mode_512k && !s_swap_fp) swap_mount();
+    guest_memory_clear();
+    uint8_t pg[DOS_PAGE_SIZE];
+    uint32_t pages = hdr.ram_size / DOS_PAGE_SIZE;
+    bool ok = true;
+    for (uint32_t i = 0; i < pages && ok; i++) {
+        if (fread(pg, 1, DOS_PAGE_SIZE, fp) != DOS_PAGE_SIZE) { ok = false; break; }
+        if (!s_mode_512k || i < DOS_PINNED_PAGES) {
+            memcpy(s_cache_data + i * DOS_PAGE_SIZE, pg, DOS_PAGE_SIZE);
+        } else if (s_swap_fp) {
+            if (fseek(s_swap_fp, (long)(i * DOS_PAGE_SIZE), SEEK_SET) != 0 ||
+                fwrite(pg, 1, DOS_PAGE_SIZE, s_swap_fp) != DOS_PAGE_SIZE) {
+                ok = false; break;
+            }
+            s_swap_valid[i >> 3] |= (uint8_t)(1u << (i & 7));
+        }
+    }
+    fclose(fp);
+    if (!ok) return false;
+
+    cpu_deserialize_state(hdr.cpu);
+    memcpy(gb_portramTiny, hdr.portram, sizeof(hdr.portram));
+    i8253 = hdr.pit;
+    i8259 = hdr.pic;
+    vidmode = hdr.vidmode;
+    tft_blit_scaled(vidmode >= 4);
+    return true;
+}
+
+/* ============================================================================
  * Public rt_dos_run Entry Point
  * ============================================================================ */
 static uint8_t ascii_to_xt_scancode(char c)
@@ -697,7 +827,7 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
     hal_hud_status("DOS / ADV86 8086",
                    has_disk ? gb_disk_image.path : "BIOS/ROM (no .img)",
                    guest_memory_512k_enabled() ? "RAM: 512K (SD-Swap)" : "RAM: 128K (Pure SRAM)",
-                   "Fn+M:Mouse T:Turbo D:Disk S:Shot");
+                   "5:Save 9:Load M:Mouse [/]:Vol");
 
     /* Match ADV86 CardPuter86.ino exact boot sequence */
     guest_memory_clear();
@@ -760,6 +890,22 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
                 bool ok = hal_screenshot_auto_sd(dos_bmp_row_cb, NULL, spath, sizeof(spath));
                 hal_hud_status("DOS Screenshot", ok ? "Saved BMP!" : "Capture Failed",
                                ok ? spath : "Check microSD", "Continuing...");
+            } else if (ch == ADV_KEY_HOTKEY_SAVE) {
+                hal_hud_status("DOS Save State", "Saving 512K state...", dos_default_save_path(), "Please wait...");
+                bool ok = rt_dos_save_state(NULL);
+                hal_hud_status("DOS Save State", ok ? "State Saved OK!" : "Save Failed",
+                               dos_default_save_path(), "Press Fn+9 to restore");
+            } else if (ch == ADV_KEY_HOTKEY_LOAD) {
+                hal_hud_status("DOS Load State", "Restoring state...", dos_default_save_path(), "Please wait...");
+                bool ok = rt_dos_load_state(NULL);
+                hal_hud_status("DOS Load State", ok ? "State Restored!" : "No Save Found",
+                               dos_default_save_path(), "Continuing...");
+            } else if (ch == ADV_KEY_HOTKEY_VOLDN || ch == ADV_KEY_HOTKEY_VOLUP) {
+                int v = hal_audio_get_volume() + ((ch == ADV_KEY_HOTKEY_VOLUP) ? 10 : -10);
+                hal_audio_set_volume(v);
+                char vb[32];
+                snprintf(vb, sizeof(vb), "ES8311 Volume: %d%%", hal_audio_get_volume());
+                hal_hud_status("Audio Volume", vb, "Saved to NVS", "Fn+[: Down | Fn+]: Up");
             } else if (s_kbd_mouse_mode) {
                 const int16_t step = 12;
                 if (ch == ADV_KEY_UP || ch == 'w')         fake86_mouse_move(0, -step);
@@ -805,9 +951,9 @@ extern "C" int64_t rt_dos_run(const char *img_path, uint32_t max_steps)
             char l1[40], l2[40], l3[40];
             snprintf(l1, sizeof(l1), "%u kIPS | Hit:%u%% | %s",
                      (unsigned)kips, (unsigned)hit_pct, turbo_mode ? "TURBO" : "1x");
-            snprintf(l2, sizeof(l2), "Mouse:%s | Bat:%d%%",
-                     s_kbd_mouse_mode ? "KBD" : (hal_imu_available() ? "IMU" : "INT33"), bat);
-            snprintf(l3, sizeof(l3), "M:Mouse T:Spd D:Disk S:BMP");
+            snprintf(l2, sizeof(l2), "Vol:%d%% | Bat:%d%% | %s",
+                     hal_audio_get_volume(), bat, s_kbd_mouse_mode ? "KBD-M" : "INT33");
+            snprintf(l3, sizeof(l3), "5:Sav 9:Ld D:Dsk S:BMP");
             hal_hud_status("DOS / Win 1-2", l1, l2, l3);
             last_hud_ms = now;
         }

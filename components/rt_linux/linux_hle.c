@@ -687,6 +687,21 @@ void linux_syscall_dispatch(cpu_state_t *cpu)
             break;
         }
 
+        case 399: { /* SYS_httpget(host, path, out_buf, out_sz) */
+            char host[64], path[96];
+            if (!read_guest_cstr(mem, cpu->ebx, host, sizeof(host))) { ret = -LINUX_EFAULT; break; }
+            if (cpu->ecx == 0 || !read_guest_cstr(mem, cpu->ecx, path, sizeof(path))) {
+                path[0] = '/'; path[1] = '\0';
+            }
+            uint32_t out_va = cpu->edx;
+            uint32_t out_sz = cpu->esi;
+            if (out_sz > 1024) out_sz = 1024;
+            char *dst = (char *)guest_vaddr_to_host(mem, out_va, out_sz, true);
+            if (!dst) { ret = -LINUX_EFAULT; break; }
+            ret = hal_wifi_http_get(host, path, dst, out_sz);
+            break;
+        }
+
         default:
             ret = -LINUX_ENOSYS;
             break;

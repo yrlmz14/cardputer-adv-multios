@@ -101,6 +101,8 @@ int  hal_battery_percent(void); /* 0..100, or -1 if unavailable/QEMU */
 bool hal_imu_available(void);
 bool hal_imu_read_tilt(int16_t *out_dx, int16_t *out_dy);
 void hal_audio_set_tone(bool enable, uint32_t freq_hz);
+void hal_audio_set_volume(int pct); /* 0..100, saved to NVS */
+int  hal_audio_get_volume(void);
 
 /* Primary 320x240 Display (Zero-FB scanline streaming) */
 void hal_disp_blit_scanline(uint16_t y, const uint16_t *rgb565_320);
@@ -133,6 +135,7 @@ uint8_t hal_wifi_modem_read(uint16_t port);
 bool hal_wifi_save_creds_nvs(const char *ssid, const char *pass);
 bool hal_wifi_is_connected(void);
 void hal_wifi_status_str(char *buf, size_t buf_sz);
+int  hal_wifi_http_get(const char *host, const char *path, char *out, size_t out_sz);
 
 /* Secondary 240x135 Built-in ST7789V2 HUD */
 void hal_hud_status(const char *os_name, const char *line1, const char *line2, const char *line3);
@@ -147,10 +150,14 @@ void hal_hud_draw_text(int x, int y, const char *str, uint16_t fg, uint16_t bg);
 #define ADV_KEY_HOTKEY_TURBO 0x84   /* Fn+T toggles DOS Turbo/1x speed */
 #define ADV_KEY_HOTKEY_DISK  0x85   /* Fn+D hot-swaps DOS floppy image */
 #define ADV_KEY_HOTKEY_SHOT  0x86   /* Fn+S captures 320x240 BMP screenshot to SD */
+#define ADV_KEY_HOTKEY_SAVE  0x87   /* Fn+5 saves DOS/Windows state to SD */
+#define ADV_KEY_HOTKEY_LOAD  0x88   /* Fn+9 loads DOS/Windows state from SD */
 #define ADV_KEY_UP           0x8A   /* Fn+; (Cardputer Up arrow) */
 #define ADV_KEY_DOWN         0x8B   /* Fn+. (Cardputer Down arrow) */
 #define ADV_KEY_LEFT         0x8C   /* Fn+, (Cardputer Left arrow) */
 #define ADV_KEY_RIGHT        0x8D   /* Fn+/ (Cardputer Right arrow) */
+#define ADV_KEY_HOTKEY_VOLDN 0x8E   /* Fn+[ ES8311 volume down */
+#define ADV_KEY_HOTKEY_VOLUP 0x8F   /* Fn+] ES8311 volume up */
 
 int  hal_kbd_read(uint8_t *out, size_t max_len, uint32_t timeout_ms);
 void hal_kbd_inject_str(const char *str);

@@ -43,6 +43,10 @@ size_t jev_model_flash_bytes(void);
  */
 bool jev_run_hud_assistant(jev_domain_t domain, char *out_cmd, size_t max_len);
 
+/** User-teachable custom macros (loaded from /sd/jev_custom.txt + in-memory) */
+void jev_load_custom_rules(void);
+bool jev_add_custom_rule(const char *intent, const char *cmd);
+
 #ifdef __cplusplus
 }
 #endif

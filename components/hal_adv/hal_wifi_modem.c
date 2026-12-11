@@ -405,3 +405,44 @@ void hal_wifi_status_str(char *buf, size_t buf_sz)
              s_wifi_connected ? "ON" : "IDLE",
              s_ssid[0] ? s_ssid : "none");
 }
+
+int hal_wifi_http_get(const char *host, const char *path, char *out, size_t out_sz)
+{
+    if (!host || !host[0] || !out || out_sz < 16) return -1;
+    const char *p = (path && path[0]) ? path : "/";
+#ifdef ESP_PLATFORM
+    if (!ensure_wifi_connected()) {
+        return snprintf(out, out_sz, "httpget: Wi-Fi offline (set creds in Diag 'w' or /sd/wifi.cfg)\n");
+    }
+    struct addrinfo hints = { 0 }, *res = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, "80", &hints, &res) != 0 || !res) {
+        return snprintf(out, out_sz, "httpget: DNS failed for %s\n", host);
+    }
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0) { freeaddrinfo(res); return -1; }
+    struct timeval tv = { .tv_sec = 4, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
+        close(fd); freeaddrinfo(res);
+        return snprintf(out, out_sz, "httpget: connect failed\n");
+    }
+    freeaddrinfo(res);
+    char req[160];
+    int rlen = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", p, host);
+    send(fd, req, (size_t)rlen, 0);
+    size_t got = 0;
+    while (got + 1 < out_sz) {
+        int n = recv(fd, out + got, out_sz - 1 - got, 0);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    out[got] = '\0';
+    close(fd);
+    return (int)got;
+#else
+    return snprintf(out, out_sz, "httpget(sim): GET http://%s%s [offline sim]\n", host, p);
+#endif
+}

@@ -4447,3 +4447,26 @@ void exec86 (uint32_t execloops) {
 				}
 		}
 }
+
+void cpu_serialize_state(uint8_t out[40])
+{
+	memset(out, 0, 40);
+	memcpy(out + 0,  regs.wordregs, 16);
+	memcpy(out + 16, segregs, 8);
+	memcpy(out + 24, &ip, 2);
+	out[26] = cf; out[27] = pf; out[28] = af; out[29] = zf;
+	out[30] = sf; out[31] = tf; out[32] = ifl; out[33] = df;
+	out[34] = of; out[35] = 0;
+}
+
+void cpu_deserialize_state(const uint8_t in[40])
+{
+	memcpy(regs.wordregs, in + 0, 16);
+	memcpy(segregs, in + 16, 8);
+	memcpy(&ip, in + 24, 2);
+	cf = in[26]; pf = in[27]; af = in[28]; zf = in[29];
+	sf = in[30]; tf = in[31]; ifl = in[32]; df = in[33];
+	of = in[34];
+	segoverride = 0;
+	reptype = 0;
+}

@@ -2,7 +2,68 @@
 #include "jev_weights.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
+
+#define JEV_MAX_CUSTOM 16
+typedef struct {
+    char intent[40];
+    char cmd[32];
+} jev_custom_rule_t;
+
+static jev_custom_rule_t s_custom_rules[JEV_MAX_CUSTOM];
+static int  s_custom_count = 0;
+static bool s_custom_loaded = false;
+
+static size_t normalize_query(const char *src, char *dst, size_t max_len);
+
+void jev_load_custom_rules(void)
+{
+    s_custom_loaded = true;
+    FILE *fp = fopen("/sd/jev_custom.txt", "r");
+    if (!fp) return;
+    char line[96];
+    while (fgets(line, sizeof(line), fp) && s_custom_count < JEV_MAX_CUSTOM) {
+        char *nl = strpbrk(line, "\r\n");
+        if (nl) *nl = '\0';
+        char *eq = strchr(line, '=');
+        if (!eq || eq == line || !eq[1]) continue;
+        *eq = '\0';
+        char norm[40];
+        if (normalize_query(line, norm, sizeof(norm)) > 0) {
+            snprintf(s_custom_rules[s_custom_count].intent, sizeof(s_custom_rules[0].intent), "%s", norm);
+            snprintf(s_custom_rules[s_custom_count].cmd, sizeof(s_custom_rules[0].cmd), "%.31s", eq + 1);
+            s_custom_count++;
+        }
+    }
+    fclose(fp);
+}
+
+bool jev_add_custom_rule(const char *intent, const char *cmd)
+{
+    if (!intent || !intent[0] || !cmd || !cmd[0]) return false;
+    if (!s_custom_loaded) jev_load_custom_rules();
+    char norm[40];
+    if (normalize_query(intent, norm, sizeof(norm)) == 0) return false;
+
+    int slot = -1;
+    for (int i = 0; i < s_custom_count; i++) {
+        if (strcmp(s_custom_rules[i].intent, norm) == 0) { slot = i; break; }
+    }
+    if (slot < 0) {
+        if (s_custom_count >= JEV_MAX_CUSTOM) slot = JEV_MAX_CUSTOM - 1;
+        else slot = s_custom_count++;
+    }
+    snprintf(s_custom_rules[slot].intent, sizeof(s_custom_rules[0].intent), "%s", norm);
+    snprintf(s_custom_rules[slot].cmd, sizeof(s_custom_rules[0].cmd), "%.31s", cmd);
+
+    FILE *fp = fopen("/sd/jev_custom.txt", "a");
+    if (fp) {
+        fprintf(fp, "%s=%s\n", norm, s_custom_rules[slot].cmd);
+        fclose(fp);
+    }
+    return true;
+}
 
 static uint32_t fnv1a_32(const uint8_t *data, size_t len)
 {
@@ -41,10 +102,23 @@ int jev_decide(jev_domain_t domain, const char *query,
                jev_choice_t *out_choices, int top_k)
 {
     if (!query || !out_choices || top_k <= 0) return 0;
+    if (!s_custom_loaded) jev_load_custom_rules();
 
     char norm[128];
     size_t n = normalize_query(query, norm, sizeof(norm));
     if (n == 0) return 0;
+
+    /* 0. Check user-taught custom macros first (100% priority) */
+    for (int i = 0; i < s_custom_count; i++) {
+        if (strcmp(norm, s_custom_rules[i].intent) == 0 ||
+            strstr(norm, s_custom_rules[i].intent) != NULL) {
+            out_choices[0].index = -1;
+            out_choices[0].cmd   = s_custom_rules[i].cmd;
+            out_choices[0].desc  = "Custom user macro";
+            out_choices[0].prob  = 1.0f;
+            return 1;
+        }
+    }
 
     /* 1. Extract sparse char-3gram + word-unigram features (static scratch, ~0 stack) */
     static float    feats[JEV_D_IN];

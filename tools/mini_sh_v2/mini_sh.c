@@ -187,6 +187,87 @@ static void cmd_uname(void) {
     }
 }
 
+static inline int32_t syscall4(int32_t nr, int32_t a1, int32_t a2, int32_t a3, int32_t a4) {
+    int32_t ret;
+    __asm__ volatile("int $0x80" : "=a"(ret) : "a"(nr), "b"(a1), "c"(a2), "d"(a3), "S"(a4) : "memory");
+    return ret;
+}
+
+static void cmd_httpget(char *args) {
+    if (!args || !*args) { kputs("usage: httpget <host> [path]\n"); return; }
+    char *path = args;
+    while (*path && *path != ' ') path++;
+    if (*path == ' ') { *path++ = '\0'; while (*path == ' ') path++; }
+    else path = "/";
+    char resp[512];
+    int32_t n = syscall4(399, (int32_t)args, (int32_t)path, (int32_t)resp, (int32_t)(sizeof(resp) - 1));
+    if (n > 0) {
+        resp[n] = '\0';
+        kputs(resp);
+        if (resp[n - 1] != '\n') kputc('\n');
+    } else {
+        kputs("httpget: error\n");
+    }
+}
+
+static void cmd_edit(const char *path) {
+    if (!path || !*path) { kputs("usage: edit <file>\n"); return; }
+    static char lines[24][64];
+    int nlines = 0;
+
+    int32_t fd = syscall3(SYS_open, (int32_t)path, O_RDONLY, 0);
+    if (fd >= 0) {
+        char buf[256];
+        int col = 0;
+        for (;;) {
+            int32_t n = syscall3(SYS_read, fd, (int32_t)buf, sizeof(buf));
+            if (n <= 0) break;
+            for (int32_t i = 0; i < n && nlines < 24; i++) {
+                if (buf[i] == '\n') {
+                    lines[nlines][col] = '\0';
+                    nlines++; col = 0;
+                } else if (buf[i] != '\r' && col < 62) {
+                    lines[nlines][col++] = buf[i];
+                }
+            }
+        }
+        if (col > 0 && nlines < 24) { lines[nlines][col] = '\0'; nlines++; }
+        syscall1(SYS_close, fd);
+    }
+
+    kputs("=== EDIT: "); kputs(path); kputs(" (:p=print :d=del :w=save :q=quit) ===\n");
+    char in[64];
+    for (;;) {
+        kputu32((uint32_t)(nlines + 1)); kputs("> ");
+        if (read_line(in, sizeof(in)) < 0) break;
+        if (kstrcmp(in, ":q") == 0) break;
+        if (kstrcmp(in, ":p") == 0) {
+            for (int i = 0; i < nlines; i++) {
+                kputu32((uint32_t)(i + 1)); kputs(": "); kputs(lines[i]); kputc('\n');
+            }
+        } else if (kstrcmp(in, ":d") == 0) {
+            if (nlines > 0) nlines--;
+        } else if (kstrcmp(in, ":w") == 0) {
+            int32_t wfd = syscall3(SYS_open, (int32_t)path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (wfd < 0) { kputs("save failed\n"); }
+            else {
+                for (int i = 0; i < nlines; i++) {
+                    syscall3(SYS_write, wfd, (int32_t)lines[i], (int32_t)kstrlen(lines[i]));
+                    char nl = '\n';
+                    syscall3(SYS_write, wfd, (int32_t)&nl, 1);
+                }
+                syscall1(SYS_close, wfd);
+                kputs("saved "); kputu32((uint32_t)nlines); kputs(" lines\n");
+            }
+        } else if (nlines < 24) {
+            int k = 0;
+            while (in[k] && k < 63) { lines[nlines][k] = in[k]; k++; }
+            lines[nlines][k] = '\0';
+            nlines++;
+        }
+    }
+}
+
 static void cmd_mem(void) {
     uint32_t cur_brk = (uint32_t)syscall1(SYS_brk, 0);
     uint32_t new_brk = (uint32_t)syscall1(SYS_brk, (int32_t)(cur_brk + 256));
@@ -218,7 +299,7 @@ void _start(void) {
         if (*arg == ' ') { *arg++ = '\0'; while (*arg == ' ') arg++; }
 
         if (kstrcmp(p, "help") == 0) {
-            kputs("cmds: ls cat cp rm mkdir write hexdump uname mem uptime echo pwd cd exit\n");
+            kputs("cmds: ls cat cp rm mkdir write edit httpget hexdump uname mem uptime echo pwd cd exit\n");
         } else if (kstrcmp(p, "echo") == 0) {
             kputs(arg); kputc('\n');
         } else if (kstrcmp(p, "mem") == 0 || kstrcmp(p, "free") == 0) {
@@ -241,6 +322,10 @@ void _start(void) {
             else kputs("mkdir: failed\n");
         } else if (kstrcmp(p, "write") == 0) {
             cmd_write(arg);
+        } else if (kstrcmp(p, "edit") == 0) {
+            cmd_edit(arg);
+        } else if (kstrcmp(p, "httpget") == 0) {
+            cmd_httpget(arg);
         } else if (kstrcmp(p, "hexdump") == 0) {
             cmd_hexdump(arg);
         } else if (kstrcmp(p, "pwd") == 0) {
