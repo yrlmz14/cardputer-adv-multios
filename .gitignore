@@ -1,0 +1,9 @@
+build/
+sdkconfig
+sdkconfig.old
+tools/sim/obj_c/
+tools/sim/obj_cpp/
+tools/sim/sim_runner
+tools/sim/*.ppm
+*.o
+__pycache__/
