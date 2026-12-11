@@ -2,14 +2,58 @@
 
 Unified **ESP-IDF v5.3.2** multi-OS firmware for the **M5Stack Cardputer ADV** (`ESP32-S3FN8`, 8 MB Flash, 512 KB internal SRAM, **0 PSRAM**) modded with a **Waveshare 2.4" Non-Touch SPI LCD (`ILI9341`, 320×240)** on the 14-pin EXT header.
 
-## Features
-1. **DOS / Windows 1.01 & 2.03 (`ADV86`)**: Full 8086 Fake86 core with 512 KB guest RAM (128 KB LRU page cache in shared arena + 576 KB Flash `swap` partition via `wear_levelling`), 1:1 320×200 CGA/80×25 text scanline output, **ES8311 + I2S0 PC speaker audio**, and **BMI270 IMU tilt-mouse** steering.
-2. **Linux i386 HLE (`cardputer-i386-hle`)**: Static `EM_386` ELF loader with Flash XIP (`mini_sh.elf` embedded + `/sd/linux/*.elf`), **53×30** terminal on 320×240 display.
-3. **Lightweight Win32 HLE (`Windows-win32-HLE`)**: Adapted for 0-PSRAM ESP32-S3 with a **24-segment virtual-to-arena MMU**, ApiSet redirection, SRWLock/InitOnce/WaitOnAddress, **320×240 GDI/User32 GUI thunks** (`CreateWindowExA`, `MessageBoxA`, `FillRect`, `TextOutA`, `SetPixel`), embedded `win32_gui_demo.exe` + `test_apiset.exe` + `test_win7.exe`, plus `/sd/win32/*.exe`.
-4. **Tiny Jev System-1 Command Chooser (`jev_cmd`)**: Trained INT8 single-pass decision model (`36.5 KB` in Flash `.rodata`, <1 ms inference on ESP32-S3) accessible from the Launcher **and mid-session via `Fn+J`** on the built-in 1.14" HUD without disturbing the 2.4" main screen.
-5. **Interactive SD Card File Browser**: Browse `/sd/dos/*.img`, `/sd/linux/*.elf`, and `/sd/win32/*.exe` straight from the Launcher.
-6. **Dual-Screen HAL + Battery % + NVS Pin Configurator**: Primary Waveshare 2.4" ILI9341 (`320×240`) sharing `SPI3` safely with microSD (`CS=12`), plus built-in 1.14" ST7789V2 (`240×135`) on `SPI2` as live HUD with Battery %. Edit and save `CS/DC/RST/BL/rotation/invert` right from `[6] Diagnostics & NVS Pins` or `/sd/display.cfg`.
-7. **Verified on Real QEMU ESP32-S3**: All 8 stages pass on `qemu-system-xtensa -M esp32s3` (`8 MB` Flash, `512 KB` SRAM, `0` PSRAM) with `110.5 KB` free internal SRAM remaining.
+## Screenshots
+
+| Multi-OS Boot Launcher (320×240) | Built-in 1.14" ST7789V2 HUD (240×135) |
+| :---: | :---: |
+| ![Multi-OS Boot Launcher](docs/screenshots/launcher.png) | ![Built-in 1.14 inch ST7789V2 HUD](docs/screenshots/hud_st7789.png) |
+
+| Windows 1.01 MS-DOS Executive (Antialiased CGA6) | Windows 2.03 + Excel 2.0 (Antialiased CGA6) |
+| :---: | :---: |
+| ![Windows 1.01 MS-DOS Executive](docs/screenshots/windows_1_01.png) | ![Windows 2.03 MS-DOS Executive](docs/screenshots/windows_2_03.png) |
+
+| Win32 HLE Interactive Calculator (`24*3=72`) | Win32 HLE 320×240 GDI/User32 GUI Demo |
+| :---: | :---: |
+| ![Win32 HLE Interactive Calculator](docs/screenshots/win32_calc.png) | ![Win32 HLE GDI Demo](docs/screenshots/win32_gui.png) |
+
+| Linux i386 HLE v2 (`mini_sh.elf` 53×30) | Jev System-1 v2 Command AI (INT8 `<0.5 ms`) |
+| :---: | :---: |
+| ![Linux i386 HLE Shell](docs/screenshots/linux_hle.png) | ![Jev System-1 Command AI](docs/screenshots/jev_ai.png) |
+
+---
+
+## Features (`v1.1.1`)
+1. **DOS / Windows 1.01 & 2.03 (`ADV86`)**:
+   - Full 8086 Fake86 core with **512 KB guest RAM** backed by a **microSD swap file (`/sd/.dos_swap.bin`) — zero internal ESP32-S3 Flash wear** (automatically falls back to 128 KB pure-SRAM when no SD card is inserted), with low-memory pages `0..3` pinned in SRAM.
+   - 3-level horizontally antialiased 640×200 → 320×200 CGA Mode 6 (crisp Windows 1.01 & 2.03 text) and 1:1 320×200 / 80×25 text.
+   - **Keyboard Mouse (`Fn+M`) + Visible Cursor Overlay**, **BMI270 IMU tilt-mouse**, **ES8311 + I2S0 PC speaker**, **Turbo/1x toggle (`Fn+T`)**, **Live Hot-Swap Floppy (`Fn+D`)**, and **Wi-Fi COM1 Hayes Modem (`0x3F8`, `ATDT host:port`)** for Windows 1.01 `TERMINAL.EXE`.
+2. **Linux i386 HLE v2 (`cardputer-i386-hle`)**:
+   - Static `EM_386` ELF loader with Flash XIP (`mini_sh.elf` v2 with `ls`, `cat`, `cp`, `rm`, `mkdir`, `write`, `hexdump`, `uname`, `free`, `mem`, `uptime`, `cd`, `pwd`) + `/sd/linux/*.elf` on a **53×30** terminal.
+3. **Lightweight Win32 HLE (`Windows-win32-HLE`)**:
+   - 0-PSRAM **24-segment virtual-to-arena MMU** (`144 KB` shared arena), ApiSet redirection, SRWLock/InitOnce/WaitOnAddress, **320×240 GDI/User32 GUI thunks** (`CreateWindowExA`, `MessageBoxA`, `GetMessageA` `WM_CHAR`, `Rectangle`, `Ellipse`, `FillRect`, `TextOutA`, `SetPixel`).
+   - Embedded `win32_calc.exe` (`3c`), `win32_gui_demo.exe` (`3`), `test_apiset.exe`, `test_win7.exe`, plus `/sd/win32/*.exe`.
+4. **Tiny Jev System-1 v2 Command Chooser (`jev_cmd`)**:
+   - Trained INT8 single-pass MLP (`37 KB` in Flash `.rodata`, **0 B static SRAM**, `< 0.5 ms` on ESP32-S3, **89.0% held-out Top-3**) with **Auto-Domain**, Windows 1/2 app intents (`EXCEL`, `PAINT`, `CALC`, `NOTEPAD`, `TERMINAL`), and flag-aware commands.
+   - Accessible from the Launcher **and mid-session via `Fn+J`** on the built-in 1.14" HUD without disturbing the 2.4" main screen.
+5. **Universal Zero-FB Screenshot Capture (`Fn+S`)**:
+   - Streams 320×240 24-bit `.bmp` screenshots directly to `/sd/screenshots/shot_NNN.bmp` with 0 B static framebuffer SRAM.
+6. **Interactive SD Card File Browser + `prep_sd_card.py`**:
+   - Browse `/sd/dos/*.img`, `/sd/linux/*.elf`, and `/sd/win32/*.exe` straight from the Launcher. Run `python3 tools/prep_sd_card.py` to build a ready-to-copy microSD tree (including fixed Windows 2.03 `cardputer86.img`).
+7. **Dual-Screen HAL + Battery % + NVS Pin & Wi-Fi Configurator**:
+   - Primary Waveshare 2.4" ILI9341 (`320×240`) sharing `SPI3` safely with microSD (`CS=12`), plus built-in 1.14" ST7789V2 (`240×135`) on `SPI2` as live HUD (`kIPS | Cache Hit% | Bat%`).
+   - Edit and save `CS/DC/RST/BL/rotation/invert` (`p`) or Wi-Fi SSID/password (`w`) right from `[6] Diagnostics & NVS`, or via `/sd/display.cfg` and `/sd/wifi.cfg`.
+8. **Verified 10/10 on Real QEMU ESP32-S3**:
+   - All 10 stages pass on `qemu-system-xtensa -M esp32s3` (`8 MB` Flash, `512 KB` SRAM, `0` PSRAM) with **101.6 KB** free internal SRAM remaining (even with full Wi-Fi + LwIP linked).
+
+## Hotkeys
+| Shortcut | Action |
+| :--- | :--- |
+| `Fn+J` | Open Jev System-1 v2 Assistant on the 1.14" HUD & inject command |
+| `Fn+M` | Toggle Keyboard Mouse Mode in DOS/Windows (arrows/WASD + Enter/Backspace) |
+| `Fn+T` | Toggle DOS Turbo / 1x speed |
+| `Fn+D` | Hot-swap DOS floppy image (`A:`) on the 1.14" HUD |
+| `Fn+S` | Save 320×240 24-bit `.bmp` screenshot to `/sd/screenshots/` |
+| `Fn+Esc` | Return to Multi-OS Launcher |
 
 ## Waveshare 2.4" LCD Pinout (EXT Header)
 Default wiring on Cardputer ADV 14-pin EXT header (`SPI3` shared with microSD):
@@ -20,7 +64,7 @@ Default wiring on Cardputer ADV 14-pin EXT header (`SPI3` shared with microSD):
 - `RST` = `GPIO 3` (EXT Pin 1)
 - `BL` = `GPIO 4` (or tied to 3.3V)
 
-Override pins either on-device via **`[6] Diagnostics & NVS Pins`** (`p`) or via `/sd/display.cfg`:
+Override pins either on-device via **`[6] Diagnostics & NVS`** (`p`) or via `/sd/display.cfg`:
 ```ini
 cs = 5
 dc = 6
@@ -37,6 +81,7 @@ Download prebuilt binaries from the [Releases](https://github.com/yrlmz14/cardpu
 - **M5Launcher (Recommended)**: Copy `cardputer-adv-multios-launcher.bin` to your FAT32 microSD card and install via M5Launcher.
 - **Standalone 8 MB Flash**:
   ```bash
+  gunzip cardputer-adv-multios-8mb.bin.gz
   python -m esptool --chip esp32s3 -b 460800 write_flash 0x0 cardputer-adv-multios-8mb.bin
   ```
 
