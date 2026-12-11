@@ -7,6 +7,8 @@
 #include "dos_runtime.h"
 #include "linux_runtime.h"
 #include "win32_runtime.h"
+#include "unix_runtime.h"
+#include "mac_runtime.h"
 #include "sd_browser.h"
 
 #ifdef ESP_PLATFORM
@@ -23,14 +25,16 @@ static void draw_launcher_menu(void)
     hal_disp_fill_rect(0, 0, ADV_LCD_W, 24, ADV_COL_BLUE);
     hal_disp_draw_text(8, 8, "Cardputer ADV Multi-OS  [Waveshare 2.4\" 320x240]", ADV_COL_WHITE, ADV_COL_BLUE);
 
-    hal_disp_fill_rect(8, 30, 304, 146, ADV_COL_NAVY);
-    hal_disp_draw_text(14, 38,  "[1] DOS / Win 1.01 & 2.03  (ADV86 + SD .img)",  ADV_COL_YELLOW, ADV_COL_NAVY);
-    hal_disp_draw_text(14, 56,  "[2] Linux i386 HLE Shell   (mini_sh + SD .elf)", ADV_COL_GREEN,  ADV_COL_NAVY);
-    hal_disp_draw_text(14, 74,  "[3] Win32 GUI: Demo (3) / Calc (3c)",            ADV_COL_CYAN,   ADV_COL_NAVY);
-    hal_disp_draw_text(14, 92,  "[4] Win32 HLE: ApiSet/Win7 (or /sd/win32/.exe)", ADV_COL_CYAN,   ADV_COL_NAVY);
-    hal_disp_draw_text(14, 110, "[5] Jev System-1 v2 AI (Auto/DOS/Linux/Win)",    ADV_COL_WHITE,  ADV_COL_NAVY);
-    hal_disp_draw_text(14, 128, "[6] Display / Wi-Fi / NVS Setup & Diagnostics",  ADV_COL_GRAY,   ADV_COL_NAVY);
-    hal_disp_draw_text(14, 146, "[7] Reboot to M5Launcher",                       ADV_COL_RED,    ADV_COL_NAVY);
+    hal_disp_fill_rect(8, 28, 304, 152, ADV_COL_NAVY);
+    hal_disp_draw_text(14, 33,  "[1] DOS / Win 1.01 & 2.03 (ADV86 + SD .img)",  ADV_COL_YELLOW, ADV_COL_NAVY);
+    hal_disp_draw_text(14, 49,  "[2] Linux i386 HLE v2     (mini_sh + SD .elf)", ADV_COL_GREEN,  ADV_COL_NAVY);
+    hal_disp_draw_text(14, 65,  "[3] Win32 GUI: Demo (3) / Calc (3c)",           ADV_COL_CYAN,   ADV_COL_NAVY);
+    hal_disp_draw_text(14, 81,  "[4] Win32 HLE: ApiSet/Win7 (/sd/win32/.exe)",  ADV_COL_CYAN,   ADV_COL_NAVY);
+    hal_disp_draw_text(14, 97,  "[5] Jev System-1 v2 AI    (Auto/Teach Macro)", ADV_COL_WHITE,  ADV_COL_NAVY);
+    hal_disp_draw_text(14, 113, "[6] Display/WiFi/Telnet/NVS Diagnostics",      ADV_COL_GRAY,   ADV_COL_NAVY);
+    hal_disp_draw_text(14, 129, "[7] UNIX V6 (PDP-11/40 + KT11 /sd/unix/.rk)",  ADV_COL_GREEN,  ADV_COL_NAVY);
+    hal_disp_draw_text(14, 145, "[8] Macintosh 128K (68000 /sd/mac/vMac.ROM)",  ADV_COL_YELLOW, ADV_COL_NAVY);
+    hal_disp_draw_text(14, 161, "[9] Reboot to M5Launcher",                     ADV_COL_RED,    ADV_COL_NAVY);
 
     const adv_display_cfg_t *cfg = hal_adv_display_cfg();
     int bat = hal_battery_percent();
@@ -48,26 +52,26 @@ static void draw_launcher_menu(void)
                  hal_imu_available() ? "OK" : "--",
                  hal_adv_sd_mounted() ? "OK" : "--");
     }
-    hal_disp_draw_text(8, 184, info, ADV_COL_GREEN, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 186, info, ADV_COL_GREEN, ADV_COL_BLACK);
 
     snprintf(info, sizeof(info), "ILI9341 SPI3: CS=%d DC=%d RST=%d BL=%d rot=%d",
              cfg->cs_pin, cfg->dc_pin, cfg->rst_pin, cfg->bl_pin, cfg->rotation);
-    hal_disp_draw_text(8, 200, info, ADV_COL_GRAY, ADV_COL_BLACK);
+    hal_disp_draw_text(8, 202, info, ADV_COL_GRAY, ADV_COL_BLACK);
 
     hal_disp_fill_rect(0, 220, ADV_LCD_W, 20, ADV_COL_DKGRAY);
-    hal_disp_draw_text(8, 226, "1-7 + Enter | Fn+J: Jev | Fn+S: BMP | Esc:Menu", ADV_COL_YELLOW, ADV_COL_DKGRAY);
+    hal_disp_draw_text(8, 226, "1-9 + Enter | Fn+J: Jev | Fn+S: BMP | Esc:Menu", ADV_COL_YELLOW, ADV_COL_DKGRAY);
 
     hal_hud_status("Boot Launcher",
-                   "1:DOS 2:Linux 3:GUI 3c:Calc",
-                   "4:Win32 5:Jev-v2 6:Diag/WiFi",
-                   "7:M5Launcher | Fn+S:BMP");
+                   "1:DOS 2:Lnx 3:GUI 4:Win32",
+                   "5:Jev 6:Diag 7:UNIX 8:Mac",
+                   "9:Reboot | Fn+S:BMP");
 
     printf("\n=== Cardputer ADV Multi-OS Launcher ===\n");
     printf("Free Internal SRAM: %u bytes | Jev Flash: %u bytes | SD: %s | IMU: %s\n",
            (unsigned)hal_adv_free_sram(), (unsigned)jev_model_flash_bytes(),
            hal_adv_sd_mounted() ? "mounted" : "none",
            hal_imu_available() ? "BMI270" : "none");
-    printf("Select [1=DOS, 1t=DOS-SelfTest, 2=Linux, 3=Win32-GUI, 3c=Win32-Calc, 4=Win32-Tests, 5=Jev, 6=Diag/Pins/WiFi, 7=Reboot]: ");
+    printf("Select [1=DOS, 1t=DOS-Test, 2=Linux, 3=Win32-GUI, 3c=Calc, 4=Win32, 5=Jev, 6=Diag, 7=UNIX-V6, 8=Mac-128K, 9=Reboot]: ");
     fflush(stdout);
 }
 
@@ -321,6 +325,32 @@ int multios_main_loop(void)
         } else if (choice[0] == '6') {
             run_diagnostics_and_pin_cfg();
         } else if (choice[0] == '7') {
+            uint32_t steps = (choice[1] == 't' || choice[1] == 'T') ? 20000 : 0;
+            char rk_path[128] = "";
+            if (steps == 0) {
+                if (!sd_browse_files("UNIX V6 RK05 (/sd/unix)", "/sd/unix", ".rk",
+                                     "Embedded PDP-11/40 Self-Test", rk_path, sizeof(rk_path))) {
+                    continue;
+                }
+            }
+            int64_t insns = rt_unix_run(rk_path[0] ? rk_path : NULL, steps);
+            printf("\n[UNIX] Finished: %lld PDP-11 insns | Free SRAM: %u bytes\n",
+                   (long long)insns, (unsigned)hal_adv_free_sram());
+            fflush(stdout);
+        } else if (choice[0] == '8') {
+            uint32_t frames = (choice[1] == 't' || choice[1] == 'T') ? 5 : 0;
+            char dsk_path[128] = "";
+            if (frames == 0) {
+                if (!sd_browse_files("Macintosh 128K (.dsk /sd/mac)", "/sd/mac", ".dsk",
+                                     "Default / Embedded 68000 Test", dsk_path, sizeof(dsk_path))) {
+                    continue;
+                }
+            }
+            int f = rt_mac_run(dsk_path[0] ? dsk_path : NULL, frames);
+            printf("[MAC] Finished: %d frames | Free SRAM: %u bytes\n",
+                   f, (unsigned)hal_adv_free_sram());
+            fflush(stdout);
+        } else if (choice[0] == '9') {
             printf("[BOOT] Rebooting to M5Launcher...\n");
             fflush(stdout);
             hal_adv_deinit();

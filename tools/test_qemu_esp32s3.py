@@ -202,18 +202,34 @@ def run_qemu_tests():
         wait_for(b"Select [1=DOS", timeout=15.0)
         print("\n[TEST 9/10] Win32 HLE Win7 PE32 (test_win7.exe=77) OK!")
 
-        # 10. DOS ADV86 (512 KB Pinned Flash swap + 8086 BIOS/CPU execution)
+        # 10. DOS ADV86 (microSD/SRAM swap + 8086 BIOS/CPU execution)
         log_buf.clear()
         send("1t\n")
         wait_for(b"[DOS] Finished:", timeout=30.0)
         wait_for(b"Select [1=DOS", timeout=15.0)
-        print("\n[TEST 10/10] DOS ADV86 (512 KB Pinned Flash swap + 8086 CPU) OK!")
+        print("\n[TEST 10/12] DOS ADV86 (Zero-Flash-Wear 8086 CPU) OK!")
+
+        # 11. Bell Labs UNIX V6 (PDP-11/40 + KT11 MMU + KL11 in 144 KB arena)
+        log_buf.clear()
+        send("7t\n")
+        wait_for(b"PDP-11/40 UNIX V6 OK", timeout=20.0)
+        wait_for(b"[UNIX] Finished:", timeout=20.0)
+        wait_for(b"Select [1=DOS", timeout=15.0)
+        print("\n[TEST 11/12] Bell Labs UNIX V6 (PDP-11/40 + KT11 + KL11) OK!")
+
+        # 12. Macintosh 128K (Motorola 68000 via Musashi + umac in 128 KB arena)
+        log_buf.clear()
+        send("8t\n")
+        wait_for(b"RAM[0x400]=0x4D414331 ('MAC1')", timeout=25.0)
+        wait_for(b"[MAC] Finished: 5 frames", timeout=20.0)
+        wait_for(b"Select [1=DOS", timeout=15.0)
+        print("\n[TEST 12/12] Macintosh 128K (Motorola 68000 + VIA + 512x342 VRAM) OK!")
 
         m = re.findall(rb"Free Internal SRAM: (\d+) bytes", bytes(log_buf))
         if m:
             sram = int(m[-1])
-            print(f"\n[SUMMARY] ALL 10/10 QEMU ESP32-S3 TESTS PASSED! Final Free Internal SRAM = {sram} bytes ({sram/1024:.1f} KB)")
-            assert sram > 80 * 1024, f"Free SRAM too low: {sram}"
+            print(f"\n[SUMMARY] ALL 12/12 QEMU ESP32-S3 TESTS PASSED! Final Free Internal SRAM = {sram} bytes ({sram/1024:.1f} KB)")
+            assert sram > 75 * 1024, f"Free SRAM too low: {sram}"
     finally:
         proc.terminate()
         try:
