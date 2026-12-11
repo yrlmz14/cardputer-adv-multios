@@ -18,7 +18,7 @@ static adv_display_cfg_t g_disp_cfg = {
     .rst_pin     = PIN_EXT_LCD_RST_DEF,
     .bl_pin      = PIN_EXT_LCD_BL_DEF,
     .rotation    = 1,
-    .spi_mhz     = 40,
+    .spi_mhz     = 20,
     .invert      = false,
     .ext_enabled = true,
 };
@@ -263,34 +263,54 @@ static void init_ext_ili9341(void)
         return;
     }
 
-    /* Standard Waveshare 2.4" ILI9341 init sequence (4-wire SPI, 320x240 landscape) */
+    /* Full Waveshare 2.4" ILI9341 init sequence (Power, VCOM, Frame Rate, Display Ctrl) */
     spi_device_acquire_bus(s_ext_spi, portMAX_DELAY);
     spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_SWRESET);
     spi_device_release_bus(s_ext_spi);
     vTaskDelay(pdMS_TO_TICKS(120));
 
-    spi_device_acquire_bus(s_ext_spi, portMAX_DELAY);
-    spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_SLPOUT);
-    spi_device_release_bus(s_ext_spi);
-    vTaskDelay(pdMS_TO_TICKS(120));
+    static const struct { uint8_t cmd; uint8_t len; uint8_t data[15]; } ili_init[] = {
+        { 0xCF, 3,  { 0x00, 0xC1, 0x30 } },
+        { 0xED, 4,  { 0x64, 0x03, 0x12, 0x81 } },
+        { 0xE8, 3,  { 0x85, 0x00, 0x78 } },
+        { 0xCB, 5,  { 0x39, 0x2C, 0x00, 0x34, 0x02 } },
+        { 0xF7, 1,  { 0x20 } },
+        { 0xEA, 2,  { 0x00, 0x00 } },
+        { 0xC0, 1,  { 0x23 } },             /* Power control VRH[5:0] */
+        { 0xC1, 1,  { 0x10 } },             /* Power control SAP[2:0];BT[3:0] */
+        { 0xC5, 2,  { 0x3E, 0x28 } },       /* VCOM control 1 */
+        { 0xC7, 1,  { 0x86 } },             /* VCOM control 2 */
+        { 0xB1, 2,  { 0x00, 0x18 } },       /* Frame Rate Control (79 Hz) */
+        { 0xB6, 3,  { 0x08, 0x82, 0x27 } }, /* Display Function Control */
+        { 0xF2, 1,  { 0x00 } },             /* 3Gamma Disable */
+        { 0x26, 1,  { 0x01 } },             /* Gamma curve selected */
+    };
 
+    spi_device_acquire_bus(s_ext_spi, portMAX_DELAY);
+    for (size_t i = 0; i < sizeof(ili_init) / sizeof(ili_init[0]); i++) {
+        spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, ili_init[i].cmd);
+        spi_send_data(s_ext_spi, g_disp_cfg.dc_pin, ili_init[i].data, ili_init[i].len);
+    }
     static const uint8_t madctl_lut[4] = { 0x48, 0x28, 0x88, 0xE8 }; /* BGR order for ILI9341 */
     uint8_t colmod = 0x55; /* 16-bit RGB565 */
     uint8_t madctl = madctl_lut[g_disp_cfg.rotation & 3];
-
-    spi_device_acquire_bus(s_ext_spi, portMAX_DELAY);
     spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_COLMOD);
     spi_send_data(s_ext_spi, g_disp_cfg.dc_pin, &colmod, 1);
     spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_MADCTL);
     spi_send_data(s_ext_spi, g_disp_cfg.dc_pin, &madctl, 1);
     spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, g_disp_cfg.invert ? CMD_INVON : CMD_INVOFF);
+    spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_SLPOUT);
+    spi_device_release_bus(s_ext_spi);
+    vTaskDelay(pdMS_TO_TICKS(120));
+
+    spi_device_acquire_bus(s_ext_spi, portMAX_DELAY);
     spi_send_cmd(s_ext_spi, g_disp_cfg.dc_pin, CMD_DISPON);
     spi_device_release_bus(s_ext_spi);
     vTaskDelay(pdMS_TO_TICKS(20));
 
     if (g_disp_cfg.bl_pin >= 0) gpio_set_level(g_disp_cfg.bl_pin, 1);
-    ESP_LOGI(TAG, "Waveshare 2.4\" ILI9341 (320x240) ready on SPI3 CS=%d DC=%d RST=%d",
-             g_disp_cfg.cs_pin, g_disp_cfg.dc_pin, g_disp_cfg.rst_pin);
+    ESP_LOGI(TAG, "Waveshare 2.4\" ILI9341 (320x240 @ %dMHz) ready on SPI3 CS=%d DC=%d RST=%d",
+             g_disp_cfg.spi_mhz, g_disp_cfg.cs_pin, g_disp_cfg.dc_pin, g_disp_cfg.rst_pin);
 }
 
 static void init_hud_st7789(void)
